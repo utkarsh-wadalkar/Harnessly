@@ -263,7 +263,7 @@ class OpenCodeProvider(CliProvider):
         return {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
 
     def build_args(self, request: CompletionRequest) -> list[str]:
-        args = ["run"]
+        args = ["run", "--standalone"]  # without it, run uses a background service that ignores our config
         if request.model:
             args += ["--model", request.model]
         return args  # message is read from stdin when piped

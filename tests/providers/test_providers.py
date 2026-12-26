@@ -447,4 +447,4 @@ def test_opencode_tools_denied_through_env_and_recorded_argv(tmp_path):
                         .split("=", 1)[1])
     assert config["tools"]["bash"] is False and config["tools"]["edit"] is False
     assert config["permission"]["bash"] == "deny" and config["permission"]["edit"] == "deny"
-    assert "ARGV:run --model m" in seen
+    assert "ARGV:run --standalone --model m" in seen

@@ -133,12 +133,11 @@ def test_test_command_ok(env, capsys):
 
 
 def test_test_command_failure_shows_code_only(env, capsys, monkeypatch):
-    fake_cli(env, "claude", "cat >/dev/null; echo secret-stuff; exit 3")
+    # signed in per status (args "auth status"), but completion fails
+    fake_cli(env, "claude", 'if [ "$1" = auth ]; then exit 0; fi; cat >/dev/null; echo secret-stuff; exit 3')
     code, out, err = run(capsys, "test", "claude_code")
     assert code == 1 and "failed (provider_error)" in err
     assert "secret-stuff" not in out + err
-    code, _, err = run(capsys, "test", "anthropic")
-    assert code == 1 and "failed (key_missing)" in err
 
 
 def test_use_saves_config_without_secrets(env, capsys):
@@ -227,3 +226,45 @@ def _extraction():
         "evidence": [
             {"message_id": mid, "start": 2, "end": 7, "criterion": "reliability", "quote": i1[2:7]},
             {"message_id": mid, "start": 40, "end": 47, "criterion": "privacy", "quote": i1[40:47]}]})
+
+
+def test_opencode_runs_standalone():
+    from packages.providers import CompletionRequest, OpenCodeProvider
+    args = OpenCodeProvider().build_args(CompletionRequest(prompt="p", model="m"))
+    assert args == ["run", "--standalone", "--model", "m"]
+
+
+def test_interview_instruction_requires_sums_of_one(scripted):
+    from packages.interview.interviewer import Interviewer
+    scripted.replies = ["Q1?", "Q2?", "x"]
+    try:
+        Interviewer(connection_from_config_for("scripted")).run()
+    except Exception:
+        pass
+    last = scripted.requests[-1].prompt
+    assert "weights must add up to exactly 1, and so must the values in task_distribution" in last
+
+
+def connection_from_config_for(pid):
+    from packages.connection import Connection
+    return Connection.from_provider_id(pid)
+
+
+@pytest.mark.parametrize("script,code,hint", [
+    ("exit 1", "not_signed_in", "claude auth login"),
+])
+def test_test_exits_early_when_signed_out(env, capsys, script, code, hint):
+    fake_cli(env, "claude", script)
+    rc, out, err = run(capsys, "test", "claude_code")
+    assert rc == 1 and f"claude_code: {code}" in err and hint in err
+
+
+def test_test_early_exit_does_not_call_complete(env, capsys, monkeypatch):
+    from packages.providers import ClaudeCodeProvider
+    fake_cli(env, "claude", "exit 1")
+    monkeypatch.setattr(ClaudeCodeProvider, "complete",
+                        lambda *a, **k: pytest.fail("complete called"))
+    assert run(capsys, "test", "claude_code")[0] == 1
+    assert run(capsys, "test", "codex") [0] == 1  # not installed
+    code, _, err = run(capsys, "test", "anthropic")
+    assert code == 1 and "anthropic: key_missing" in err

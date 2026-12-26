@@ -37,8 +37,12 @@ Commands were taken from the brief and third-party summaries of vendor docs,
 not verified against installed tools:
 - `claude -p`, `claude auth status` (exit 0 when logged in, 1 otherwise per
   secondary sources), `claude auth login`: reasonably confident.
-- `codex exec`, `codex login status`, `codex login`: unverified.
-- `opencode run`, `opencode auth list`, `opencode auth login`: unverified. `auth list`
+- `codex exec`, `codex login status`, `codex login`: unverified. Codex has no switch to
+  turn tools off, so it runs in a read-only sandbox. On Windows (codex-cli 0.180.0)
+  reading a file outside its folder was denied; other systems are untested.
+- `opencode run` needs `--standalone`; without it a background service ignores
+  `OPENCODE_CONFIG_CONTENT` and tools are not denied. Needs a version with that flag
+  (tested on 2.4.2, Windows). `opencode auth list`, `opencode auth login`: unverified. `auth list`
   may exit 0 with no credentials, so output is parsed for a credential count
   (falls back to "any output"); this is a guess.
 - `--model` flag for all three is assumed.

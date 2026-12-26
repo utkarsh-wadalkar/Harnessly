@@ -110,6 +110,16 @@ def cmd_test(args) -> int:
         chosen = _chosen()
         if chosen and chosen["provider"] == p.id:
             model = chosen["model"]
+    d = p.detect()  # early exit: do not call complete when it cannot work
+    if d.status in (DetectionStatus.NOT_SIGNED_IN, DetectionStatus.NOT_INSTALLED,
+                    DetectionStatus.KEY_MISSING):
+        code = {DetectionStatus.NOT_SIGNED_IN: "not_signed_in",
+                DetectionStatus.NOT_INSTALLED: "not_installed",
+                DetectionStatus.KEY_MISSING: "key_missing"}[d.status]
+        _err(f"{p.id}: {code}")
+        for line in _hints(p, d):
+            _err(line)
+        return 1
     try:
         result = Connection(p, model).complete(TEST_PROMPT, max_tokens=16, timeout=60)
     except ProviderError as error:
