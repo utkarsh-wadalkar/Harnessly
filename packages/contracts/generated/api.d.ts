@@ -960,6 +960,11 @@ export interface components {
         };
         /** ModelIdentity */
         readonly ModelIdentity: {
+            /**
+             * Connection Type
+             * @enum {string}
+             */
+            readonly connection_type: "cli" | "api";
             /** Identifier */
             readonly identifier: string;
             /**
@@ -967,6 +972,12 @@ export interface components {
              * @default null
              */
             readonly license: string | null;
+            /**
+             * Model Unknown Reason
+             * @description Required when identifier is "unknown"; never guess a model.
+             * @default null
+             */
+            readonly model_unknown_reason: string | null;
             /** Provider */
             readonly provider: string;
             /**
@@ -1128,7 +1139,7 @@ export interface components {
              * Engine
              * @enum {string}
              */
-            readonly engine: "laya" | "deterministic_fallback" | "deterministic_baseline";
+            readonly engine: "connection_model" | "deterministic_fallback" | "deterministic_baseline";
             /** Engine Version */
             readonly engine_version: string;
             /** Evidence Snapshot Sha256 */
@@ -1169,10 +1180,10 @@ export interface components {
         readonly RecommendationRequest: {
             /**
              * Engine
-             * @default laya
+             * @default connection_model
              * @enum {string}
              */
-            readonly engine: "laya" | "deterministic_baseline";
+            readonly engine: "connection_model" | "deterministic_baseline";
             /** Experiment Ids */
             readonly experiment_ids: [
                 string,

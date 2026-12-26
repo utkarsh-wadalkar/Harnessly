@@ -1,4 +1,4 @@
-"""Start and verify only the loopback PostgreSQL and CPU LAYA services."""
+"""Start and verify only the loopback PostgreSQL service."""
 
 from __future__ import annotations
 
@@ -19,15 +19,13 @@ from urllib.parse import quote, unquote, urlsplit
 import yaml
 
 from apps.worker.preflight import GIB, collect_host_probe
-from packages.decision.laya_client import LayaDecisionClient, LayaUnavailable, PINNED_TYPED_REVISION
-from prototypes.laya.probe import synthetic_case
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = Path(".local/infrastructure-status.json")
-COMPOSE_PREFIX = ("compose", "--profile", "control", "--profile", "decision")
-START_SUFFIX = ("up", "--build", "-d", "--wait", "--wait-timeout", "900", "postgres", "laya")
-REQUIRED_CPUS = 3
-REQUIRED_MEMORY_GIB = 6  # Two service caps (4 + 1 GiB) and a 1 GiB host reserve.
+COMPOSE_PREFIX = ("compose", "--profile", "control")
+START_SUFFIX = ("up", "--build", "-d", "--wait", "--wait-timeout", "900", "postgres")
+REQUIRED_CPUS = 2
+REQUIRED_MEMORY_GIB = 2  # Service cap (1 GiB) and a 1 GiB host reserve.
 SAFE_OUTPUT_BYTES = 4096
 
 
@@ -50,7 +48,7 @@ def _dotenv(path: Path) -> dict[str, str]:
             continue
         key, value = line.split("=", 1)
         key = key.strip()
-        if key in {"POSTGRES_PASSWORD", "DATABASE_URL", "LAYA_API_KEY", "LAYA_BASE_URL"}:
+        if key in {"POSTGRES_PASSWORD", "DATABASE_URL"}:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                 value = value[1:-1]
@@ -79,7 +77,7 @@ def ensure_env(path: Path) -> dict[str, str]:
     """Append missing local settings once; never replace an existing entry."""
     path = Path(path)
     values = _dotenv(path)
-    for key in ("POSTGRES_PASSWORD", "DATABASE_URL", "LAYA_API_KEY", "LAYA_BASE_URL"):
+    for key in ("POSTGRES_PASSWORD", "DATABASE_URL"):
         if key in values and not _configured(values[key]):
             raise InfraError("empty_or_placeholder_configuration", key)
     additions: dict[str, str] = {}
@@ -98,14 +96,8 @@ def ensure_env(path: Path) -> dict[str, str]:
         additions["POSTGRES_PASSWORD"] = password
     if "DATABASE_URL" not in values:
         additions["DATABASE_URL"] = f"postgresql://harnessarena:{quote(password, safe='')}@127.0.0.1:5432/harnessarena"
-    if "LAYA_API_KEY" not in values:
-        additions["LAYA_API_KEY"] = secrets.token_urlsafe(32)
-    if "LAYA_BASE_URL" not in values:
-        additions["LAYA_BASE_URL"] = "http://127.0.0.1:8001"
     merged = values | additions
     _validate_database_url(merged["DATABASE_URL"], merged["POSTGRES_PASSWORD"])
-    if merged["LAYA_BASE_URL"].rstrip("/") != "http://127.0.0.1:8001":
-        raise InfraError("invalid_local_configuration", "LAYA_BASE_URL")
     if additions:
         path.parent.mkdir(parents=True, exist_ok=True)
         existing = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -116,28 +108,17 @@ def ensure_env(path: Path) -> dict[str, str]:
 
 
 def validate_compose(path: Path) -> None:
-    """Reject drift from the reviewed two-service, local CPU configuration."""
+    """Reject drift from the reviewed local PostgreSQL configuration."""
     try:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
         services = doc["services"]
-        pg, laya = services["postgres"], services["laya"]
+        pg = services["postgres"]
         valid = (
             pg.get("image") == "postgres:17.6" and pg.get("profiles") == ["control"]
             and pg.get("ports") == ["127.0.0.1:5432:5432"]
             and "postgres-data:/var/lib/postgresql/data" in pg.get("volumes", [])
             and float(pg.get("cpus")) == 1 and str(pg.get("mem_limit")).lower() == "1g"
-            and laya.get("profiles") == ["decision"]
-            and laya.get("build", {}).get("context") == "https://github.com/NandhaKishorM/laya.git#68804629e8ccd9d616d48a40e87de9fabbeae069"
-            and laya.get("ports") == ["127.0.0.1:8001:8000"]
-            and "laya-model-cache:/home/laya/.cache/huggingface" in laya.get("volumes", [])
-            and float(laya.get("cpus")) == 2 and str(laya.get("mem_limit")).lower() == "4g"
-            and laya.get("environment", {}).get("LAYA_DEVICE") == "cpu"
-            and laya.get("environment", {}).get("LAYA_MODELS") == "typed-decisions"
-            and json.loads(laya.get("environment", {}).get("LAYA_EXTRA_MODELS", ""))
-                == {"typed-decisions": "convaiinnovations/laya-typed-decisions"}
-            and laya.get("environment", {}).get("LAYA_REVISION") == PINNED_TYPED_REVISION
-            and laya.get("environment", {}).get("HF_HOME") == "/home/laya/.cache/huggingface"
-            and all(name in doc.get("volumes", {}) for name in ("postgres-data", "laya-model-cache"))
+            and "postgres-data" in doc.get("volumes", {})
         )
     except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
         valid = False
@@ -204,7 +185,7 @@ def _command(runner: Callable[..., Any], args: list[str], timeout: int, cwd: Pat
 def _runtime_caps(docker: str, root: Path, runner: Callable[..., Any],
                   compose_env: Mapping[str, str]) -> dict[str, Any]:
     result: dict[str, Any] = {}
-    for service, cpus, memory_gib, port in (("postgres", 1, 1, "5432/tcp"), ("laya", 2, 4, "8000/tcp")):
+    for service, cpus, memory_gib, port in (("postgres", 1, 1, "5432/tcp"),):
         container = _command(runner, [docker, *COMPOSE_PREFIX, "ps", "-q", service], 20, root, compose_env)
         if not re.fullmatch(r"[0-9a-f]{12,64}", container):
             raise InfraError("service_not_running", service)
@@ -216,7 +197,7 @@ def _runtime_caps(docker: str, root: Path, runner: Callable[..., Any],
             valid = (0 < nano <= cpus * 1_000_000_000 and 0 < memory <= memory_gib * GIB
                      and status == "running" and health == "healthy" and len(bound) == 1
                      and bound[0]["HostIp"] == "127.0.0.1"
-                     and bound[0]["HostPort"] == ("5432" if service == "postgres" else "8001"))
+                     and bound[0]["HostPort"] == "5432")
         except (ValueError, KeyError, TypeError, IndexError):
             valid = False
         if not valid:
@@ -226,8 +207,8 @@ def _runtime_caps(docker: str, root: Path, runner: Callable[..., Any],
 
 
 def verify_services(config: Mapping[str, str], *, db_connect: Callable[..., Any] | None = None,
-                    laya_transport: Callable[..., Any] | None = None) -> dict[str, Any]:
-    result: dict[str, Any] = {"ready": False, "postgres": "unavailable", "laya": "unavailable"}
+                    ) -> dict[str, Any]:
+    result: dict[str, Any] = {"ready": False, "postgres": "unavailable"}
     try:
         if db_connect is None:
             import psycopg
@@ -239,21 +220,7 @@ def verify_services(config: Mapping[str, str], *, db_connect: Callable[..., Any]
             result["postgres_version"] = str(row[2]).split()[0]
     except Exception:
         result["postgres_error"] = "connection_or_query_failed"
-    try:
-        client = LayaDecisionClient(config["LAYA_API_KEY"], config["LAYA_BASE_URL"], transport=laya_transport)
-        health = client.health()
-        state, questions = synthetic_case()
-        choice = client.predict(state, questions)
-        result["laya"] = "typedHTTPverified"
-        result["laya_device"] = health.device
-        result["laya_checkpoint"] = choice.checkpoint
-        result["laya_revision"] = choice.revision
-        result["typed_outcome"] = choice.outcome
-    except LayaUnavailable as error:
-        result["laya_error"] = error.code
-    except Exception:
-        result["laya_error"] = "typed_probe_failed"
-    result["ready"] = result["postgres"] == "authenticated" and result["laya"] == "typedHTTPverified"
+    result["ready"] = result["postgres"] == "authenticated"
     return result
 
 
@@ -284,7 +251,7 @@ def run(action: str, *, root: Path = ROOT, env_path: Path | None = None, report_
         config = ensure_env(Path(env_path) if env_path else root / ".env")
         validate_compose(root / "compose.yaml")
         compose_env = os.environ.copy()
-        compose_env.update({key: config[key] for key in ("POSTGRES_PASSWORD", "LAYA_API_KEY")})
+        compose_env.update({key: config[key] for key in ("POSTGRES_PASSWORD",)})
         docker = resolve_docker(docker_executable)
         host = check_host(collect_host_probe(docker_executable=docker, command_runner=command_runner,
                                              environ=compose_env))
@@ -292,7 +259,7 @@ def run(action: str, *, root: Path = ROOT, env_path: Path | None = None, report_
         if not host["ready"]:
             raise InfraError("host_not_ready")
         if action == "start":
-            command = [docker, *COMPOSE_PREFIX, "up", "--build", "-d", "--wait", "--wait-timeout", str(wait_timeout), "postgres", "laya"]
+            command = [docker, *COMPOSE_PREFIX, "up", "--build", "-d", "--wait", "--wait-timeout", str(wait_timeout), "postgres"]
             # Explicit environment prevents ambient credentials from overriding ignored .env.
             _command(command_runner, command, wait_timeout + 120, root, compose_env)
         services = verify_live(config, docker, root, command_runner, compose_env)

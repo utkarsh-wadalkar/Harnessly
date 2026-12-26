@@ -19,6 +19,18 @@ from .base import (CompletionRequest, CompletionResult, Detection, DetectionStat
                    Provider, ProviderError)
 from .redact import redact
 
+# Child env names removed so a CLI uses only its own stored sign-in, never an API key.
+STRIPPED_ENV_PREFIXES = (
+    "ANTHROPIC_", "OPENAI_", "GEMINI_", "GOOGLE_", "AZURE_OPENAI_", "OPENROUTER_", "MISTRAL_",
+    "GROQ_", "XAI_", "DEEPSEEK_", "CODEX_API", "CLAUDE_CODE_USE_", "AWS_BEARER_TOKEN_BEDROCK",
+    "OPENCODE_CONFIG",
+)
+
+
+def strip_api_env(env: Mapping[str, str]) -> dict[str, str]:
+    return {k: v for k, v in env.items() if not k.upper().startswith(STRIPPED_ENV_PREFIXES)}
+
+
 MAX_OUTPUT_BYTES = 1024 * 1024
 DETECT_TIMEOUT = 20.0
 
@@ -117,8 +129,12 @@ class CliProvider(Provider):
         return shutil.which(self.executable, path=self._search_path)
 
     def _environment(self) -> dict[str, str]:
-        # A copy of the inherited environment; no keys are added.
-        return dict(os.environ if self._env is None else self._env)
+        # Inherited environment minus API keys; plus the CLI's own text-only settings.
+        base = strip_api_env(os.environ if self._env is None else self._env)
+        return {**base, **self.extra_env()}
+
+    def extra_env(self) -> dict[str, str]:
+        return {}
 
     def _run(self, exe: str, args: Sequence[str], timeout: float,
              input: bytes | None = None) -> _Capped:
@@ -130,7 +146,8 @@ class CliProvider(Provider):
 
     def _known_secrets(self) -> list[str]:
         """Credential-looking values in the inherited environment (never added to it)."""
-        return [v for k, v in self._environment().items()
+        raw = os.environ if self._env is None else self._env
+        return [v for k, v in raw.items()
                 if len(v) >= 8 and re.search(r"(KEY|TOKEN|SECRET|PASSWORD)", k.upper())]
 
     def _signed_in(self, result: _Capped) -> bool:
@@ -187,7 +204,9 @@ class ClaudeCodeProvider(CliProvider):
     login_args = ("auth", "login")
 
     def build_args(self, request: CompletionRequest) -> list[str]:
-        args = ["-p"]
+        # Text only: no built-in tools, no MCP servers, no skills, nothing saved.
+        args = ["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                "--no-session-persistence"]
         if request.model:
             args += ["--model", request.model]
         return args  # prompt goes on stdin
@@ -201,7 +220,8 @@ class CodexProvider(CliProvider):
     login_args = ("login",)
 
     def build_args(self, request: CompletionRequest) -> list[str]:
-        args = ["exec", "--skip-git-repo-check"]
+        # Read-only sandbox in an empty temp cwd; codex has no switch to turn tools off.
+        args = ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral"]
         if request.model:
             args += ["--model", request.model]
         return args + ["-"]  # "-" makes codex read the prompt from stdin
@@ -225,6 +245,17 @@ class OpenCodeProvider(CliProvider):
         if match:
             return int(match.group(1)) > 0
         return bool(text.strip())
+
+    # opencode has no no-tools flag; deny every tool through its inline config.
+    _TOOLS = ("bash", "edit", "write", "read", "grep", "glob", "list", "patch", "webfetch",
+              "task", "todowrite", "todoread")
+    _PERMISSIONS = ("edit", "bash", "webfetch", "external_directory")
+
+    def extra_env(self) -> dict[str, str]:
+        import json
+        config = {"tools": {t: False for t in self._TOOLS},
+                  "permission": {p: "deny" for p in self._PERMISSIONS}}
+        return {"OPENCODE_CONFIG_CONTENT": json.dumps(config)}
 
     def build_args(self, request: CompletionRequest) -> list[str]:
         args = ["run"]

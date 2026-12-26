@@ -202,7 +202,7 @@ class OpenAIProvider(ApiProvider):
             messages.append({"role": "system", "content": request.system})
         messages.append({"role": "user", "content": request.prompt})
         payload = {"model": request.model or self.default_model(), "messages": messages,
-                   "max_tokens": request.max_tokens}
+                   "max_completion_tokens": request.max_tokens}
         return headers, payload
 
     def parse(self, data):

@@ -21,62 +21,10 @@ services:
       retries: 5
     networks: [control]
 
-  laya:
-    profiles: [decision]
-    build:
-      # Official source, resolved with git ls-remote on 2026-10-11. Never main/latest.
-      context: "https://github.com/NandhaKishorM/laya.git#68804629e8ccd9d616d48a40e87de9fabbeae069"
-      args:
-        PYTHON_IMAGE: "python:3.11-slim-trixie@sha256:e88e9763f943ec1834f992a4b51e0f24500486803e8bc534e5767af9ea65f6ce"
-        TORCH_INDEX: cpu
-        TORCH_VERSION: "2.14.0"
-    image: harnessarena/laya:68804629-cpu
-    command: ["laya-serve"]
-    ports:
-      - "127.0.0.1:8001:8000"
-    environment:
-      LAYA_HOST: "0.0.0.0"
-      LAYA_PORT: "8000"
-      LAYA_DEVICE: cpu
-      LAYA_PRELOAD: "1"
-      LAYA_MODELS: typed-decisions
-      # This reviewed SHA belongs to the standalone typed repository, not the bundle.
-      LAYA_EXTRA_MODELS: '{"typed-decisions":"convaiinnovations/laya-typed-decisions"}'
-      LAYA_DEFAULT_MODEL: typed-decisions
-      LAYA_MAX_LOADED: "1"
-      LAYA_AUTO_TASK: "0"
-      LAYA_THREADS: "2"
-      OMP_NUM_THREADS: "2"
-      LAYA_MAX_CONCURRENT: "1"
-      LAYA_MAX_TOKEN_BUDGET: "1024"
-      LAYA_REVISION: "1a793eb568e6718f15941d08f85432581df534e3"
-      LAYA_SHA256_DIGESTS: ${LAYA_SHA256_DIGESTS:-}
-      LAYA_API_KEY: ${LAYA_API_KEY:?Configure LAYA_API_KEY in ignored .env}
-      HF_HOME: /home/laya/.cache/huggingface
-      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
-    volumes:
-      - laya-model-cache:/home/laya/.cache/huggingface
-    init: true
-    restart: unless-stopped
-    mem_limit: 4g
-    cpus: 2.0
-    pids_limit: 128
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
-      interval: 30s
-      timeout: 5s
-      start_period: 10m
-      retries: 3
-    networks: [decision]
-
 # The API/worker/web applications are specified, not implemented yet. Do not add
 # placeholder services that appear healthy without providing their workflows.
 # Task containers are created per attempt on separate internal-only networks.
 networks:
   control:
-  decision:
 volumes:
   postgres-data:
-  laya-model-cache:

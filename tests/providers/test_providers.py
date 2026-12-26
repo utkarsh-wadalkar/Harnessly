@@ -92,7 +92,7 @@ def test_opencode_zero_credentials(tmp_path):
 def test_cli_success_and_args(tmp_path):
     fake_cli(tmp_path, "claude", 'echo "args:$1|$2"; cat >/dev/null')
     r = ClaudeCodeProvider(search_path=str(tmp_path)).complete(CompletionRequest(prompt="hi"))
-    assert r.text == "args:-p|" and r.provider_id == "claude_code"
+    assert r.text.startswith("args:-p|") and r.provider_id == "claude_code"
     fake_cli(tmp_path, "codex", 'echo "$1|$2"')
     assert CodexProvider(search_path=str(tmp_path)).complete(REQ).text.startswith("exec|")
 
@@ -155,9 +155,9 @@ def test_opencode_no_authenticated_integrations(tmp_path):
 
 def test_codex_build_args():
     assert CodexProvider().build_args(CompletionRequest(prompt="p", model="m")) == \
-        ["exec", "--skip-git-repo-check", "--model", "m", "-"]
+        ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--model", "m", "-"]
     assert CodexProvider().build_args(CompletionRequest(prompt="p")) == \
-        ["exec", "--skip-git-repo-check", "-"]
+        ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "-"]
 
 
 @pytest.mark.parametrize("cls,exe", [(ClaudeCodeProvider, "claude"), (CodexProvider, "codex"),
@@ -392,3 +392,59 @@ def test_no_credential_files_read_and_no_leaks(guarded, tmp_path, caplog, capsys
     seen.append(repr(providers.detect_all()))
     blob = "\n".join(seen) + caplog.text + capsys.readouterr().out + capsys.readouterr().err
     assert KEY not in blob and MARKER not in blob
+
+
+# ---- connection rules ----------------------------------------------------
+def test_openai_sends_max_completion_tokens_not_max_tokens():
+    calls = []
+    OpenAIProvider(transport=make_transport(body=OAI_OK, calls=calls), environ=ENV).complete(
+        CompletionRequest(prompt="x", model="m", max_tokens=77))
+    payload = calls[0][3]
+    assert payload["max_completion_tokens"] == 77 and "max_tokens" not in payload
+
+
+def _recording_cli(tmp_path, name):
+    log = tmp_path / "log"
+    fake_cli(tmp_path, name, f'cat >/dev/null; {{ echo "ARGV:$*"; echo "PWD:$PWD"; env; }} > {log}; echo ok')
+    return log
+
+
+@pytest.mark.parametrize("cls,exe", [(ClaudeCodeProvider, "claude"), (CodexProvider, "codex"),
+                                     (OpenCodeProvider, "opencode")])
+def test_cli_child_env_has_no_api_keys_and_runs_in_empty_cwd(tmp_path, cls, exe):
+    log = _recording_cli(tmp_path, exe)
+    env = {"PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "a-secret", "OPENAI_API_KEY": "o-secret",
+           "GEMINI_API_KEY": "g-secret", "GOOGLE_API_KEY": "go-secret",
+           "GOOGLE_GENERATIVE_AI_API_KEY": "gg-secret", "OPENROUTER_API_KEY": "r-secret",
+           "HOME": "/home/x"}
+    assert cls(search_path=str(tmp_path), env=env).complete(REQ).text == "ok"
+    seen = log.read_text()
+    for secret in ("a-secret", "o-secret", "g-secret", "go-secret", "gg-secret", "r-secret"):
+        assert secret not in seen
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        assert name + "=" not in seen
+    assert "HOME=/home/x" in seen  # the CLI's own sign-in location is kept
+    cwd = next(l for l in seen.splitlines() if l.startswith("PWD:"))[4:]
+    assert "harnessly-cwd-" in cwd and not os.path.exists(cwd)
+
+
+def test_claude_is_text_only():
+    args = ClaudeCodeProvider().build_args(CompletionRequest(prompt="p"))
+    assert args[args.index("--tools") + 1] == ""
+    assert {"--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"} <= set(args)
+
+
+def test_codex_is_read_only():
+    args = CodexProvider().build_args(CompletionRequest(prompt="p"))
+    assert args[args.index("--sandbox") + 1] == "read-only"
+
+
+def test_opencode_tools_denied_through_env_and_recorded_argv(tmp_path):
+    log = _recording_cli(tmp_path, "opencode")
+    OpenCodeProvider(search_path=str(tmp_path), env={"PATH": "/usr/bin:/bin"}).complete(REQ)
+    seen = log.read_text()
+    config = json.loads(next(l for l in seen.splitlines() if l.startswith("OPENCODE_CONFIG_CONTENT="))
+                        .split("=", 1)[1])
+    assert config["tools"]["bash"] is False and config["tools"]["edit"] is False
+    assert config["permission"]["bash"] == "deny" and config["permission"]["edit"] == "deny"
+    assert "ARGV:run --model m" in seen

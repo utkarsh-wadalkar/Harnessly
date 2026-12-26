@@ -26,8 +26,6 @@ SAFE_ENDPOINT_KINDS = LOCAL_ENDPOINT_KINDS | {"remote", "unknown"}
 _CONTEXT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 DEFAULT_QUOTAS: dict[str, float | int] = {
-    "laya_cpus": 2,
-    "laya_memory_gib": 4,
     "control_cpus": 1,
     "control_memory_gib": 1,
     "benchmark_cpus": 1,
@@ -141,8 +139,8 @@ def assess_host(probe: Mapping[str, Any], quotas: Mapping[str, Any] | None = Non
         cpus = _positive_finite(info.get("NCPU"))
         memory_bytes = _positive_finite(info.get("MemTotal"))
         try:
-            required_cpus = q["laya_cpus"] + q["control_cpus"] + q["benchmark_cpus"] * q["benchmark_concurrency"]
-            required_gib = q["laya_memory_gib"] + q["control_memory_gib"] + q["benchmark_memory_gib"] * q["benchmark_concurrency"] + 1
+            required_cpus = q["control_cpus"] + q["benchmark_cpus"] * q["benchmark_concurrency"]
+            required_gib = q["control_memory_gib"] + q["benchmark_memory_gib"] * q["benchmark_concurrency"] + 1
             required_bytes = required_gib * GIB
         except OverflowError:
             raise ValueError("configured workload requirements exceed the supported finite range") from None

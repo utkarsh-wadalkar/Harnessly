@@ -27,13 +27,13 @@ def assert_clean(*things):
             assert s not in str(t), t
 
 
-CLI_ENV = {"PATH": "/usr/bin:/bin", "OPENAI_API_KEY": FAKE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
+CLI_ENV = {"PATH": "/usr/bin:/bin", "OTHER_SERVICE_KEY": FAKE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": FAKE_TOKEN}
 CLIS = [(ClaudeCodeProvider, "claude"), (CodexProvider, "codex"), (OpenCodeProvider, "opencode")]
 
 
 @pytest.mark.parametrize("cls,exe", CLIS)
 def test_cli_result_redacts_echoed_env_secrets(tmp_path, caplog, cls, exe):
-    fake_cli(tmp_path, exe, 'cat >/dev/null; echo "key=$OPENAI_API_KEY tok=$CLAUDE_CODE_OAUTH_TOKEN"')
+    fake_cli(tmp_path, exe, 'cat >/dev/null; echo "key=$OTHER_SERVICE_KEY tok=$CLAUDE_CODE_OAUTH_TOKEN"')
     p = cls(search_path=str(tmp_path), env=CLI_ENV)
     with caplog.at_level(logging.DEBUG):
         r = p.complete(REQ)
@@ -43,8 +43,8 @@ def test_cli_result_redacts_echoed_env_secrets(tmp_path, caplog, cls, exe):
 
 @pytest.mark.parametrize("cls,exe", CLIS)
 def test_cli_failure_does_not_leak(tmp_path, caplog, cls, exe):
-    fake_cli(tmp_path, exe, 'cat >/dev/null; echo "$OPENAI_API_KEY $CLAUDE_CODE_OAUTH_TOKEN"; '
-             'echo "$OPENAI_API_KEY" >&2; exit 3')
+    fake_cli(tmp_path, exe, 'cat >/dev/null; echo "$OTHER_SERVICE_KEY $CLAUDE_CODE_OAUTH_TOKEN"; '
+             'echo "$OTHER_SERVICE_KEY" >&2; exit 3')
     p = cls(search_path=str(tmp_path), env=CLI_ENV)
     with caplog.at_level(logging.DEBUG), pytest.raises(ProviderError) as e:
         p.complete(REQ)
@@ -54,7 +54,7 @@ def test_cli_failure_does_not_leak(tmp_path, caplog, cls, exe):
 
 @pytest.mark.parametrize("cls,exe", CLIS)
 def test_cli_detect_does_not_leak(tmp_path, caplog, cls, exe):
-    fake_cli(tmp_path, exe, 'echo "No authenticated integrations $OPENAI_API_KEY $CLAUDE_CODE_OAUTH_TOKEN"; exit 1')
+    fake_cli(tmp_path, exe, 'echo "No authenticated integrations $OTHER_SERVICE_KEY $CLAUDE_CODE_OAUTH_TOKEN"; exit 1')
     p = cls(search_path=str(tmp_path), env=CLI_ENV)
     with caplog.at_level(logging.DEBUG):
         d = p.detect()

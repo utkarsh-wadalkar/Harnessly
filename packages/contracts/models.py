@@ -89,10 +89,18 @@ class ProfileVersion(ProfileDraft):
 class ModelIdentity(Contract):
     identifier: str
     provider: str
+    connection_type: Literal["cli", "api"]
     provider_endpoint_id: str = Field(description="Registry reference; never credentials or a user-supplied URL.")
     revision: str | None = Field(default=None, description="Unknown if the provider cannot prove an immutable revision.")
     revision_kind: Literal["immutable", "mutable_alias", "unknown"]
     license: str | None = None
+    model_unknown_reason: str | None = Field(default=None, description="Required when identifier is \"unknown\"; never guess a model.")
+
+    @model_validator(mode="after")
+    def unknown_model_has_reason(self):
+        if (self.identifier == "unknown") != bool(self.model_unknown_reason):
+            raise ValueError("identifier \"unknown\" requires model_unknown_reason, and only then")
+        return self
 
 
 class CandidateConfiguration(Contract):
@@ -273,14 +281,14 @@ class DecisionEvidence(Contract):
 class RecommendationRequest(Contract):
     profile_version_id: UUID
     experiment_ids: list[UUID] = Field(min_length=1)
-    engine: Literal["laya", "deterministic_baseline"] = "laya"
+    engine: Literal["connection_model", "deterministic_baseline"] = "connection_model"
 
 
 class Recommendation(Contract):
     id: UUID
     profile_version_id: UUID
     evidence_snapshot_sha256: Sha256
-    engine: Literal["laya", "deterministic_fallback", "deterministic_baseline"]
+    engine: Literal["connection_model", "deterministic_fallback", "deterministic_baseline"]
     engine_version: str
     status: Literal["recommended", "uncertain", "insufficient_evidence", "unavailable"]
     primary_candidate: CandidateConfiguration | None

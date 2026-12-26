@@ -50,17 +50,12 @@ def validate_project(root=ROOT):
     Draft202012Validator.check_schema(contracts["schema.json"])
     validate(contracts["openapi.json"])
     compose = yaml.safe_load((root / "compose.yaml").read_text(encoding="utf-8"))
-    laya = compose["services"]["laya"]
-    env = laya["environment"]
+    pg = compose["services"]["postgres"]
     guards = {
-        "loopback-only LAYA": laya["ports"] == ["127.0.0.1:8001:8000"],
-        "CPU-only LAYA": env["LAYA_DEVICE"] == "cpu" and laya["build"]["args"]["TORCH_INDEX"] == "cpu",
-        "typed checkpoint only": env["LAYA_MODELS"] == "typed-decisions" and env["LAYA_DEFAULT_MODEL"] == "typed-decisions" and env["LAYA_MAX_LOADED"] == "1" and env["LAYA_AUTO_TASK"] == "0",
-        "typed repository matches revision": json.loads(env.get("LAYA_EXTRA_MODELS", "{}")) == {"typed-decisions": "convaiinnovations/laya-typed-decisions"},
-        "bounded LAYA": laya["cpus"] <= 2 and laya["mem_limit"] == "4g" and env["LAYA_MAX_CONCURRENT"] == "1",
-        "immutable source/checkpoint pins": bool(re.search(r"#[a-f0-9]{40}$", laya["build"]["context"])) and bool(re.fullmatch(r"[a-f0-9]{40}", env["LAYA_REVISION"])),
-        "persistent weights": any("laya-model-cache:" in volume for volume in laya["volumes"]),
-        "no GPU/socket": not laya.get("gpus") and not any("docker.sock" in volume for volume in laya["volumes"]),
+        "loopback-only PostgreSQL": pg["ports"] == ["127.0.0.1:5432:5432"],
+        "bounded PostgreSQL": pg["cpus"] <= 1 and pg["mem_limit"] == "1g",
+        "no socket": not any("docker.sock" in volume for volume in pg["volumes"]),
+        "no removed model services": set(compose["services"]) == {"postgres"},
     }
     failures.extend(f"Infrastructure guard failed: {name}" for name, passed in guards.items() if not passed)
     return failures

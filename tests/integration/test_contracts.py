@@ -53,7 +53,7 @@ def test_confirmed_profile_rejects_unreviewed_inferred_constraint():
     from uuid import uuid4
     from packages.contracts.models import ProfileVersion
     with pytest.raises(ValidationError, match="user confirmation"):
-        ProfileVersion(id=uuid4(), owner_id=uuid4(), version=1, status="confirmed", confirmed_at=datetime.now(timezone.utc), interview_model="gemma-4-26b-a4b-it", extraction_version="1", weights={"reliability": 1}, constraints=[{"key": "local_inference", "value": True, "origin": "inferred", "user_confirmed": False}])
+        ProfileVersion(id=uuid4(), owner_id=uuid4(), version=1, status="confirmed", confirmed_at=datetime.now(timezone.utc), interview_model="claude-sonnet-5-5", extraction_version="1", weights={"reliability": 1}, constraints=[{"key": "local_inference", "value": True, "origin": "inferred", "user_confirmed": False}])
 
 
 def test_lease_expiry_rejects_ambiguous_naive_timestamp():

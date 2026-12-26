@@ -1313,6 +1313,14 @@
     "ModelIdentity": {
       "additionalProperties": false,
       "properties": {
+        "connection_type": {
+          "enum": [
+            "cli",
+            "api"
+          ],
+          "title": "Connection Type",
+          "type": "string"
+        },
         "identifier": {
           "title": "Identifier",
           "type": "string"
@@ -1328,6 +1336,19 @@
           ],
           "default": null,
           "title": "License"
+        },
+        "model_unknown_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required when identifier is \"unknown\"; never guess a model.",
+          "title": "Model Unknown Reason"
         },
         "provider": {
           "title": "Provider",
@@ -1364,6 +1385,7 @@
       "required": [
         "identifier",
         "provider",
+        "connection_type",
         "provider_endpoint_id",
         "revision_kind"
       ],
@@ -1693,7 +1715,7 @@
         },
         "engine": {
           "enum": [
-            "laya",
+            "connection_model",
             "deterministic_fallback",
             "deterministic_baseline"
           ],
@@ -1804,9 +1826,9 @@
       "additionalProperties": false,
       "properties": {
         "engine": {
-          "default": "laya",
+          "default": "connection_model",
           "enum": [
-            "laya",
+            "connection_model",
             "deterministic_baseline"
           ],
           "title": "Engine",
