@@ -53,7 +53,7 @@ The worker polls outbound for authorized work and uploads bounded evidence throu
 All model work goes through one connection the user chose ([ADR 010](adr/010-user-connected-model.md)); Harnessly ships and hosts no model.
 
 - Connection: a CLI provider (`claude_code`, `codex`, `opencode`) on its own sign-in, or an API provider (`anthropic`, `openai`, `openai_compatible`) with a key from an environment variable or the OS credential store. Code: `packages/providers`, `packages/connection`.
-- Interview: `packages/interview` runs at most three requests on the connection and validates a `ProfileDraft` with exact-quote evidence.
+- Interview: `packages/interview` runs at most four requests on the connection and validates a `ProfileDraft` with exact-quote evidence.
 - Coding comparison: OpenCode and Aider use the same connected provider and model. The model identity is recorded as the connection reports it, or `unknown` with a reason; `packages/benchmark` refuses comparisons unless provider and model are identical and known.
 - Decision: `packages/decision` asks the connection for a pairwise choice and strictly validates it. Probabilities are uncalibrated.
 
