@@ -40,8 +40,8 @@ def validate_project(root=ROOT):
         if "Status:" not in text or "## Acceptance criteria" not in text or "## Required validation" not in text:
             failures.append(f"Incomplete ticket structure: {path.name}")
     adrs = list((root / "docs/adr").glob("*.md"))
-    if len(adrs) != 8:
-        failures.append("Expected eight approved ADR topics.")
+    if len(adrs) != 9:
+        failures.append("Expected nine approved ADR topics.")
     for name, expected in build_contracts().items():
         path = root / "packages/contracts/generated" / name
         if not path.exists() or json.loads(path.read_text(encoding="utf-8")) != expected:
@@ -72,7 +72,7 @@ def main():
         print(failure)
     if failures:
         raise SystemExit(1)
-    print("Validated documentation links, 18-ticket graph, 8 ADRs, OpenAPI/JSON Schema, and Compose guardrails.")
+    print("Validated documentation links, 18-ticket graph, 9 ADRs, OpenAPI/JSON Schema, and Compose guardrails.")
 
 
 if __name__ == "__main__":

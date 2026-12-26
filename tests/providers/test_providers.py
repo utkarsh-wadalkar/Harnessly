@@ -1,0 +1,333 @@
+"""Provider tests. Fakes only: no real network, CLI or spending."""
+
+import builtins
+import json
+import logging
+import os
+import pathlib
+import stat
+import sys
+import types
+
+import pytest
+
+import packages.providers as providers
+from packages.providers import (AnthropicProvider, ClaudeCodeProvider, CodexProvider,
+                                CompletionRequest, DetectionStatus, OpenAICompatibleProvider,
+                                OpenAIProvider, OpenCodeProvider, Provider, ProviderError,
+                                SecretStr, redact, registry)
+
+KEY = "sk-test-SECRET123"
+MARKER = "TOKEN-MARKER-9f3a"
+REQ = CompletionRequest(prompt="hello", model="m", timeout=5)
+
+
+def fake_cli(tmp_path, name, body):
+    path = tmp_path / name
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+@pytest.fixture
+def guarded(tmp_path, monkeypatch):
+    """Fake HOME with token files; any open of them fails the test."""
+    home = tmp_path / "home"
+    for d in (".claude", ".codex"):
+        (home / d).mkdir(parents=True)
+        (home / d / "auth.json").write_text(MARKER)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    real_open = builtins.open
+
+    def guard(file, *a, **k):
+        if "auth.json" in str(file) or ".claude" in str(file) or ".codex" in str(file):
+            raise AssertionError(f"credential file opened: {file}")
+        return real_open(file, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", guard)
+    real_read = pathlib.Path.read_text
+    monkeypatch.setattr(pathlib.Path, "read_text",
+                        lambda self, *a, **k: (_ for _ in ()).throw(AssertionError("read_text"))
+                        if "auth.json" in str(self) else real_read(self, *a, **k))
+    return home
+
+
+# ---- CLI -----------------------------------------------------------------
+@pytest.mark.parametrize("cls,exe", [(ClaudeCodeProvider, "claude"), (CodexProvider, "codex"),
+                                     (OpenCodeProvider, "opencode")])
+def test_cli_detection_states(tmp_path, cls, exe):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    d = cls(search_path=str(empty)).detect()
+    assert d.status is DetectionStatus.NOT_INSTALLED and d.login_command is None
+
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    ok = "echo user@example.com; echo '1 credentials'; exit 0"
+    fake_cli(bin_, exe, ok)
+    d = cls(search_path=str(bin_)).detect()
+    assert d.status is DetectionStatus.SIGNED_IN
+    assert "example.com" not in repr(d)
+
+    fake_cli(bin_, exe, "echo user@example.com; exit 1")
+    d = cls(search_path=str(bin_)).detect()
+    assert d.status is DetectionStatus.NOT_SIGNED_IN
+    assert d.login_command == cls(search_path=str(bin_)).login_command
+    assert "example.com" not in repr(d)
+
+
+def test_official_commands():
+    assert ClaudeCodeProvider().login_command == "claude auth login"
+    assert CodexProvider().login_command == "codex login"
+    assert OpenCodeProvider().login_command == "opencode auth login"
+
+
+def test_opencode_zero_credentials(tmp_path):
+    fake_cli(tmp_path, "opencode", "echo '0 credentials'")
+    assert OpenCodeProvider(search_path=str(tmp_path)).detect().status is DetectionStatus.NOT_SIGNED_IN
+
+
+def test_cli_success_and_args(tmp_path):
+    fake_cli(tmp_path, "claude", 'echo "args:$1|$2"; pwd >&2')
+    r = ClaudeCodeProvider(search_path=str(tmp_path)).complete(CompletionRequest(prompt="hi"))
+    assert r.text == "args:-p|hi" and r.provider_id == "claude_code"
+    fake_cli(tmp_path, "codex", 'echo "$1|$2"')
+    assert CodexProvider(search_path=str(tmp_path)).complete(REQ).text.startswith("exec|")
+
+
+def test_cli_stdin_closed_and_neutral_cwd(tmp_path):
+    fake_cli(tmp_path, "claude", 'cat; pwd')
+    out = ClaudeCodeProvider(search_path=str(tmp_path)).complete(REQ).text
+    assert os.getcwd() not in out and "harnessly-cwd-" in out
+
+
+def test_cli_failures(tmp_path):
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path)).complete(REQ)
+    assert e.value.code == "not_installed"
+    fake_cli(tmp_path, "claude", "echo oops; exit 3")
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path)).complete(REQ)
+    assert e.value.code == "provider_error" and "oops" not in str(e.value)
+    fake_cli(tmp_path, "claude", "sleep 5")
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path), timeout=0.3).complete(REQ)
+    assert e.value.code == "timeout"
+    fake_cli(tmp_path, "claude", "yes x | head -c 5000")
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path), max_output_bytes=1000).complete(REQ)
+    assert e.value.code == "output_too_large"
+
+
+def test_cli_does_not_inject_keys(tmp_path):
+    fake_cli(tmp_path, "claude", 'echo "[${ANTHROPIC_API_KEY}]"')
+    out = ClaudeCodeProvider(search_path=str(tmp_path), env={"PATH": "/usr/bin:/bin"}).complete(REQ)
+    assert out.text == "[]"
+
+
+# ---- API -----------------------------------------------------------------
+def make_transport(status=200, body=b"{}", calls=None):
+    def t(method, url, headers, data, timeout, max_bytes):
+        if calls is not None:
+            calls.append((method, url, headers, json.loads(data)))
+        return status, body if isinstance(body, bytes) else json.dumps(body).encode()
+    return t
+
+
+ANTH_OK = {"content": [{"type": "text", "text": "hi"}], "model": "claude-x"}
+OAI_OK = {"choices": [{"message": {"content": "hi"}}], "model": "gpt-x"}
+
+
+def api_cases(transport, environ):
+    return [
+        (AnthropicProvider(transport=transport, environ=environ), ANTH_OK),
+        (OpenAIProvider(transport=transport, environ=environ), OAI_OK),
+        (OpenAICompatibleProvider(transport=transport, environ=environ,
+                                  base_url="https://example.test/v1"), OAI_OK),
+    ]
+
+
+ENV = {"ANTHROPIC_API_KEY": KEY, "OPENAI_API_KEY": KEY, "OPENAI_COMPATIBLE_API_KEY": KEY}
+
+
+def test_api_success_requests():
+    calls = []
+    for cls, url, ok in [
+        (AnthropicProvider, "https://api.anthropic.com/v1/messages", ANTH_OK),
+        (OpenAIProvider, "https://api.openai.com/v1/chat/completions", OAI_OK),
+    ]:
+        calls.clear()
+        r = cls(transport=make_transport(body=ok, calls=calls), environ=ENV).complete(REQ)
+        assert r.text == "hi"
+        method, u, headers, payload = calls[0]
+        assert u == url and method == "POST"
+        if cls is AnthropicProvider:
+            assert headers["x-api-key"] == KEY and headers["anthropic-version"] == "2023-06-01"
+        else:
+            assert headers["authorization"] == "Bearer " + KEY
+
+
+@pytest.mark.parametrize("status,body,code", [
+    (401, {"error": KEY}, "auth_failed"),
+    (500, {"error": f"boom {KEY} Bearer {KEY}"}, "provider_error"),
+    (200, b"{not json " + KEY.encode(), "bad_response"),
+    (200, {"unexpected": KEY}, "bad_response"),
+    (302, b"", "redirect_refused"),
+])
+def test_api_failures(status, body, code, caplog, capsys):
+    for p, _ in api_cases(make_transport(status, body), ENV):
+        with pytest.raises(ProviderError) as e:
+            p.complete(REQ)
+        assert e.value.code == code
+        assert KEY not in str(e.value) and KEY not in repr(e.value)
+        assert KEY not in repr(p)
+    assert KEY not in caplog.text and KEY not in capsys.readouterr().out
+
+
+def test_api_oversize():
+    p = OpenAIProvider(transport=make_transport(body=b"x" * 50), environ=ENV, max_bytes=10)
+    with pytest.raises(ProviderError) as e:
+        p.complete(REQ)
+    assert e.value.code == "output_too_large"
+
+
+def test_non_https_refused_and_loopback_allowed():
+    called = []
+    p = OpenAICompatibleProvider(transport=make_transport(body=OAI_OK, calls=called),
+                                 environ=ENV, base_url="http://example.test/v1")
+    with pytest.raises(ProviderError) as e:
+        p.complete(REQ)
+    assert e.value.code == "insecure_url" and not called
+    assert p.detect().status is DetectionStatus.KEY_MISSING
+    p = OpenAICompatibleProvider(transport=make_transport(body=OAI_OK), environ=ENV,
+                                 base_url="http://localhost:11434/v1")
+    assert p.complete(REQ).text == "hi"
+    with pytest.raises(ProviderError):
+        OpenAIProvider(transport=make_transport(body=OAI_OK), environ=ENV,
+                       base_url="http://api.openai.com/v1").complete(REQ)
+
+
+def test_loopback_key_rule():
+    local = OpenAICompatibleProvider(environ={}, base_url="http://127.0.0.1:8000/v1")
+    assert local.detect().status is DetectionStatus.KEY_PRESENT
+    calls = []
+    local._transport = make_transport(body=OAI_OK, calls=calls)
+    local.complete(REQ)
+    assert "authorization" not in calls[0][2]
+    remote = OpenAICompatibleProvider(environ={}, base_url="https://example.test/v1",
+                                      transport=make_transport(body=OAI_OK))
+    assert remote.detect().status is DetectionStatus.KEY_MISSING
+    with pytest.raises(ProviderError) as e:
+        remote.complete(REQ)
+    assert e.value.code == "key_missing"
+
+
+def test_default_transport_does_not_follow_redirects():
+    import http.server, threading
+    from packages.providers.api import default_transport
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:1/x")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, _ = default_transport("POST", f"http://127.0.0.1:{srv.server_port}/", {}, b"{}", 5, 100)
+    finally:
+        srv.shutdown()
+    assert status == 302
+
+
+def test_detect_key_states():
+    assert AnthropicProvider(environ={}).detect().status is DetectionStatus.KEY_MISSING
+    d = AnthropicProvider(environ=ENV).detect()
+    assert d.status is DetectionStatus.KEY_PRESENT and KEY not in repr(d)
+
+
+# ---- keys / redaction ------------------------------------------------------
+def test_secretstr_and_redact():
+    s = SecretStr(KEY)
+    assert KEY not in repr(s) and KEY not in str(s) and KEY not in f"{s!r}{s}"
+    text = "a sk-ant-api03-abcdef b sk-proj_abcdef Bearer abc.def x-api-key: zzz123 " + KEY
+    out = redact(text, [KEY])
+    for bad in ("sk-ant-api03", "sk-proj", "abc.def", "zzz123", KEY):
+        assert bad not in out
+
+
+def test_keyring_fake(monkeypatch):
+    fake = types.SimpleNamespace(get_password=lambda svc, name: "kr-secret" if name == "OPENAI_API_KEY" else None)
+    monkeypatch.setitem(sys.modules, "keyring", fake)
+    from packages.providers.keys import resolve_key
+    assert resolve_key("OPENAI_API_KEY", {}).get_secret_value() == "kr-secret"
+    assert resolve_key("OTHER", {}) is None
+    assert resolve_key("OPENAI_API_KEY", {"OPENAI_API_KEY": "env"}).get_secret_value() == "env"
+
+
+def test_keyring_unavailable(monkeypatch):
+    monkeypatch.setitem(sys.modules, "keyring", None)  # import raises
+    from packages.providers.keys import resolve_key
+    assert resolve_key("X", {}) is None
+
+
+# ---- registry --------------------------------------------------------------
+def test_registry():
+    assert {p.id for p in providers.list_providers()} >= {
+        "claude_code", "codex", "opencode", "anthropic", "openai", "openai_compatible"}
+    assert providers.get("codex").kind == "cli"
+
+    @registry.register
+    class Custom(Provider):
+        id = "custom_x"
+        display_name = "Custom"
+        kind = "api"
+
+        def detect(self):
+            return providers.Detection(DetectionStatus.KEY_MISSING)
+
+        def complete(self, request):
+            raise ProviderError("key_missing")
+
+    try:
+        assert providers.get("custom_x").display_name == "Custom"
+        with pytest.raises(providers.DuplicateProviderError):
+            registry.register(Custom)
+    finally:
+        registry.unregister("custom_x")
+    with pytest.raises(KeyError):
+        providers.get("custom_x")
+
+
+# ---- end-to-end leak / credential-file guard ---------------------------------
+def test_no_credential_files_read_and_no_leaks(guarded, tmp_path, caplog, capsys):
+    caplog.set_level(logging.DEBUG)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    fake_cli(bin_, "claude", "exit 1")
+    fake_cli(bin_, "codex", f"echo {KEY}; exit 2")
+    seen = []
+    for p in (ClaudeCodeProvider(search_path=str(bin_)), CodexProvider(search_path=str(bin_)),
+              OpenCodeProvider(search_path=str(bin_))):
+        seen.append(repr(p.detect()))
+        try:
+            p.complete(REQ)
+        except ProviderError as e:
+            seen += [str(e), repr(e)]
+    for status, body in [(401, b"x"), (500, KEY.encode()), (200, b"bad")]:
+        for p in (AnthropicProvider(transport=make_transport(status, body)),
+                  OpenAIProvider(transport=make_transport(status, body))):
+            seen.append(repr(p) + repr(p.detect()))
+            try:
+                p.complete(REQ)
+            except ProviderError as e:
+                seen += [str(e), repr(e)]
+    seen.append(repr(providers.detect_all()))
+    blob = "\n".join(seen) + caplog.text + capsys.readouterr().out + capsys.readouterr().err
+    assert KEY not in blob and MARKER not in blob
