@@ -8,8 +8,8 @@ from typing import Iterable
 REPLACEMENT = "[REDACTED]"
 
 _PATTERNS = [
-    re.compile(r"sk-ant-[A-Za-z0-9_\-]{4,}"),
-    re.compile(r"sk-[A-Za-z0-9_\-]{4,}"),
+    re.compile(r"(?<![A-Za-z0-9_])sk-ant-[A-Za-z0-9_\-]{4,}"),
+    re.compile(r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_\-]{4,}"),
     re.compile(r"(?i)bearer\s+[^\s\"',;]+"),
     re.compile(r"(?i)(x-api-key|api[_-]?key|authorization)(\s*[\"']?\s*[:=]\s*[\"']?)[^\s\"',;}]+"),
 ]

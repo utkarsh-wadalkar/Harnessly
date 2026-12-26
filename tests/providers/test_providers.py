@@ -90,9 +90,9 @@ def test_opencode_zero_credentials(tmp_path):
 
 
 def test_cli_success_and_args(tmp_path):
-    fake_cli(tmp_path, "claude", 'echo "args:$1|$2"; pwd >&2')
+    fake_cli(tmp_path, "claude", 'echo "args:$1|$2"; cat >/dev/null')
     r = ClaudeCodeProvider(search_path=str(tmp_path)).complete(CompletionRequest(prompt="hi"))
-    assert r.text == "args:-p|hi" and r.provider_id == "claude_code"
+    assert r.text == "args:-p|" and r.provider_id == "claude_code"
     fake_cli(tmp_path, "codex", 'echo "$1|$2"')
     assert CodexProvider(search_path=str(tmp_path)).complete(REQ).text.startswith("exec|")
 
@@ -125,6 +125,67 @@ def test_cli_does_not_inject_keys(tmp_path):
     fake_cli(tmp_path, "claude", 'echo "[${ANTHROPIC_API_KEY}]"')
     out = ClaudeCodeProvider(search_path=str(tmp_path), env={"PATH": "/usr/bin:/bin"}).complete(REQ)
     assert out.text == "[]"
+
+
+def test_redact_ordinary_words_and_standalone_keys():
+    assert redact("risk-based, task-oriented") == "risk-based, task-oriented"
+    out = redact("key sk-abcdef123456 and (sk-ant-api03-xyz789) end")
+    assert "abcdef123456" not in out and "xyz789" not in out
+    assert out == "key [REDACTED] and ([REDACTED]) end"
+    assert redact("embeddedsk-realvalue99", ["sk-realvalue99"]) == "embedded[REDACTED]"
+
+
+def test_cli_output_redacted_but_ordinary_text_kept(tmp_path):
+    fake_cli(tmp_path, "claude", 'cat >/dev/null; echo "risk-based, task-oriented"')
+    r = ClaudeCodeProvider(search_path=str(tmp_path)).complete(REQ)
+    assert r.text == "risk-based, task-oriented"
+    fake_cli(tmp_path, "claude", 'cat >/dev/null; echo "leak $MY_API_KEY and sk-standalone123"')
+    env = {"PATH": "/usr/bin:/bin", "MY_API_KEY": "plainsecretvalue"}
+    r = ClaudeCodeProvider(search_path=str(tmp_path), env=env).complete(REQ)
+    assert "plainsecretvalue" not in r.text and "standalone123" not in r.text
+    assert r.text == "leak [REDACTED] and [REDACTED]"
+
+
+def test_opencode_no_authenticated_integrations(tmp_path):
+    fake_cli(tmp_path, "opencode", "echo 'No authenticated integrations'; exit 0")
+    assert OpenCodeProvider(search_path=str(tmp_path)).detect().status is DetectionStatus.NOT_SIGNED_IN
+    fake_cli(tmp_path, "opencode", "echo 'Credentials'; echo 'OpenAI oauth'; echo '1 credentials'")
+    assert OpenCodeProvider(search_path=str(tmp_path)).detect().status is DetectionStatus.SIGNED_IN
+
+
+def test_codex_build_args():
+    assert CodexProvider().build_args(CompletionRequest(prompt="p", model="m")) == \
+        ["exec", "--skip-git-repo-check", "--model", "m", "-"]
+    assert CodexProvider().build_args(CompletionRequest(prompt="p")) == \
+        ["exec", "--skip-git-repo-check", "-"]
+
+
+@pytest.mark.parametrize("cls,exe", [(ClaudeCodeProvider, "claude"), (CodexProvider, "codex"),
+                                     (OpenCodeProvider, "opencode")])
+def test_large_prompt_on_stdin_not_argv(tmp_path, cls, exe):
+    # Report the total argv length, then the stdin byte count and hash.
+    fake_cli(tmp_path, exe, 'echo "argv=$(printf %s "$*" | wc -c)"; '
+             'c=$(cat); printf "%s" "$c" | wc -c; printf "%s" "$c" | sha256sum | cut -c1-16')
+    prompt = "-" + "abcdefghij" * 30000  # ~300 KB, leading dash
+    out = cls(search_path=str(tmp_path)).complete(
+        CompletionRequest(prompt=prompt, model="m", timeout=20)).text.split()
+    import hashlib
+    assert str(len(prompt)) in out
+    assert hashlib.sha256(prompt.encode()).hexdigest()[:16] in out
+    argv_len = int([w for w in out if w.startswith("argv=")][0][5:])
+    assert argv_len < 100
+
+
+def test_cli_that_never_reads_stdin_does_not_hang(tmp_path):
+    fake_cli(tmp_path, "claude", "echo done")
+    r = ClaudeCodeProvider(search_path=str(tmp_path), timeout=10).complete(
+        CompletionRequest(prompt="x" * 400000, timeout=10))
+    assert r.text == "done"
+    fake_cli(tmp_path, "claude", "sleep 5")
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path), timeout=0.5).complete(
+            CompletionRequest(prompt="x" * 400000))
+    assert e.value.code == "timeout"
 
 
 # ---- API -----------------------------------------------------------------

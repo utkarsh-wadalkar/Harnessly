@@ -34,11 +34,33 @@ class _Capped:
 
 
 def run_capped(argv: Sequence[str], timeout: float, max_bytes: int,
-               env: Mapping[str, str]) -> _Capped:
-    """Run argv (no shell), stdin closed, neutral cwd, stdout capped, stderr discarded."""
+               env: Mapping[str, str], input: bytes | None = None) -> _Capped:
+    """Run argv (no shell), neutral cwd, stdout capped, stderr discarded.
+
+    stdin is DEVNULL unless input is given; then it is fed from a thread so a
+    child that never reads cannot deadlock us.
+    """
     with tempfile.TemporaryDirectory(prefix="harnessly-cwd-") as cwd:
-        proc = subprocess.Popen(list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        proc = subprocess.Popen(list(argv),
+                                stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                                stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, cwd=cwd, env=dict(env), shell=False)
+
+        def feed() -> None:
+            assert proc.stdin is not None
+            try:
+                proc.stdin.write(input or b"")
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except (BrokenPipeError, OSError, ValueError):
+                    pass
+
+        if input is not None:
+            threading.Thread(target=feed, daemon=True).start()
         chunks: list[bytes] = []
         state = {"size": 0, "truncated": False}
 
@@ -98,11 +120,18 @@ class CliProvider(Provider):
         # A copy of the inherited environment; no keys are added.
         return dict(os.environ if self._env is None else self._env)
 
-    def _run(self, exe: str, args: Sequence[str], timeout: float) -> _Capped:
+    def _run(self, exe: str, args: Sequence[str], timeout: float,
+             input: bytes | None = None) -> _Capped:
         try:
-            return run_capped([exe, *args], timeout, self._max_output_bytes, self._environment())
+            return run_capped([exe, *args], timeout, self._max_output_bytes, self._environment(),
+                              input)
         except OSError:
             raise ProviderError("provider_error", "could not start " + self.executable) from None
+
+    def _known_secrets(self) -> list[str]:
+        """Credential-looking values in the inherited environment (never added to it)."""
+        return [v for k, v in self._environment().items()
+                if len(v) >= 8 and re.search(r"(KEY|TOKEN|SECRET|PASSWORD)", k.upper())]
 
     def _signed_in(self, result: _Capped) -> bool:
         return result.returncode == 0
@@ -112,9 +141,7 @@ class CliProvider(Provider):
 
     @staticmethod
     def _prompt(request: CompletionRequest) -> str:
-        text = f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
-        # A leading dash would be parsed as a CLI flag.
-        return "\n" + text if text.startswith("-") else text
+        return f"{request.system}\n\n{request.prompt}" if request.system else request.prompt
 
     def detect(self) -> Detection:
         exe = self._locate()
@@ -135,7 +162,8 @@ class CliProvider(Provider):
         exe = self._locate()
         if exe is None:
             raise ProviderError("not_installed", f"{self.executable} not found on PATH")
-        result = self._run(exe, self.build_args(request), self._timeout or request.timeout)
+        result = self._run(exe, self.build_args(request), self._timeout or request.timeout,
+                           self._prompt(request).encode("utf-8"))
         if result.timed_out:
             raise ProviderError("timeout", f"{self.executable} timed out")
         if result.truncated:
@@ -145,7 +173,7 @@ class CliProvider(Provider):
         text = result.stdout.decode("utf-8", errors="replace").strip()
         if not text:
             raise ProviderError("bad_response", "empty output")
-        return CompletionResult(text=redact(text), provider_id=self.id, model=request.model)
+        return CompletionResult(text=redact(text, self._known_secrets()), provider_id=self.id, model=request.model)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(id={self.id!r})"
@@ -162,7 +190,7 @@ class ClaudeCodeProvider(CliProvider):
         args = ["-p"]
         if request.model:
             args += ["--model", request.model]
-        return args + [self._prompt(request)]
+        return args  # prompt goes on stdin
 
 
 class CodexProvider(CliProvider):
@@ -173,10 +201,10 @@ class CodexProvider(CliProvider):
     login_args = ("login",)
 
     def build_args(self, request: CompletionRequest) -> list[str]:
-        args = ["exec"]
+        args = ["exec", "--skip-git-repo-check"]
         if request.model:
             args += ["--model", request.model]
-        return args + [self._prompt(request)]
+        return args + ["-"]  # "-" makes codex read the prompt from stdin
 
 
 class OpenCodeProvider(CliProvider):
@@ -191,6 +219,8 @@ class OpenCodeProvider(CliProvider):
         if result.returncode != 0:
             return False
         text = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout.decode("utf-8", errors="replace"))
+        if re.search(r"no authenticated", text, re.IGNORECASE):
+            return False
         match = re.search(r"(\d+)\s+credentials?", text, re.IGNORECASE)
         if match:
             return int(match.group(1)) > 0
@@ -200,4 +230,4 @@ class OpenCodeProvider(CliProvider):
         args = ["run"]
         if request.model:
             args += ["--model", request.model]
-        return args + [self._prompt(request)]
+        return args  # message is read from stdin when piped
