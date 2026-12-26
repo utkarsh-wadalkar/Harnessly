@@ -12,8 +12,8 @@ Organizer source: [challenge](https://www.mlh.com/events/hacktoberfest-hack-day-
 | 2 Problem/users/jobs | 02, 05, 06 | 09, 13–14, 16–17 |
 | 3 Goals/non-goals/metrics | 01–08; ten-task curated scope | 01–18 |
 | 4 Product flow | 02 approval; 03 execution; 04 decision; 06 evidence | 09–14 |
-| 5.1 Gemma interview | 01 provider gate; 02 | 05, 09 |
-| 5.2 Decision/LAYA | 04; ADR 003–004 implements central selection role | 03–04, 14 |
+| 5.1 Interview on the connected model | 01 provider gate; 02 | 05, 09 |
+| 5.2 Decision on the connected model | 04; ADR 004 and ADR 010 implement the central selection role | 03–04, 14 |
 | 5.3 Adapters/execution | 03; ADR 001–002 | 06–08, 10–13 |
 | 5.4 Tasks/statistics | 05 | 16–17 |
 | 5.5 Dashboard | 06 | 13–15 |
@@ -31,7 +31,7 @@ Organizer source: [challenge](https://www.mlh.com/events/hacktoberfest-hack-day-
 
 ## Explicit PRD refinements
 
-Amended PRD v1.1 records the refinements from the original §8 proposals: PostgreSQL leases, local Windows/WSL2 CPU execution, loopback CPU LAYA and local artifacts/static public replay replace Redis, remote worker, optional GPU and S3 assumptions. Next.js is a future frontend target. §5.2 now requires evidence-bound central candidate selection with a labeled deterministic fallback; §6 deterministic normalization/constraints/measurement authority remain intact. §3/§5.4 task range is concretized as ten tasks, four families, two languages and three trials per pair. Arbitrary repositories, public LAYA and API tunnels are excluded. Hosted model targets and free-tier eligibility require live evidence.
+Amended PRD v1.1 records the refinements from the original §8 proposals: PostgreSQL leases, local Windows/WSL2 CPU execution, the user's connected model and local artifacts/static public replay replace Redis, remote worker, optional GPU and S3 assumptions. Next.js is a future frontend target. §5.2 now requires evidence-bound central candidate selection with a labeled deterministic fallback; §6 deterministic normalization/constraints/measurement authority remain intact. §3/§5.4 task range is concretized as ten tasks, four families, two languages and three trials per pair. Arbitrary repositories, public model endpoints and API tunnels are excluded. Live behavior of each model connection requires live evidence.
 
 ## Completion scenario
 

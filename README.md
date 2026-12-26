@@ -2,7 +2,9 @@
 
 An open-source, personalized AI coding harness benchmarking and recommendation platform.
 
-**Gemma 4 developer interview + real Docker benchmark evidence → local LAYA typed decisions → recommended harness/model combination.**
+**Developer interview + real Docker benchmark evidence → recommendation, all on your own connected model → recommended harness/model combination.**
+
+Harnessly ships no model. Interview, coding and recommendation all use the CLI (`claude_code`, `codex`, `opencode`) or API (`anthropic`, `openai`, `openai_compatible`) connection you choose. Your keys stay with you and are never logged. See [ADR 010](docs/adr/010-user-connected-model.md) and [providers](docs/engineering/providers.md).
 
 Current milestone: architecture/contracts and feasibility tooling. The application, live benchmark integrations and verified leaderboard are **not yet implemented**. [Ticket status](docs/roadmap.md) and [implementation evidence](docs/engineering/progress.md) are authoritative; generated API routes are proposed interfaces.
 
@@ -10,8 +12,8 @@ Current milestone: architecture/contracts and feasibility tooling. The applicati
 
 - Windows 11, Docker Desktop with the WSL2/Linux backend; use dedicated curated fixtures only.
 - Python 3.11 recommended (current host checks use 3.13), with an isolated virtual environment.
-- Hosted Google AI Studio Gemma credentials and a verified inference allowance for live probes; no GPU required.
-- LAYA uses two CPUs/4 GiB; defaults reserve resources for PostgreSQL/control modules and one benchmark container. Preflight rejects insufficient resources.
+- A model connection of your own for live use: a signed-in CLI, or an API key in the provider's environment variable or OS credential store. No GPU and no local model are required.
+- Defaults reserve resources for PostgreSQL/control modules and one benchmark container. Preflight rejects insufficient resources.
 
 ## Validate the current milestone
 
@@ -29,19 +31,15 @@ The frontend contract tooling uses pnpm 11.25.0 with a frozen lockfile: `pnpm in
 
 Preflight returns nonzero for unavailable prerequisites; that is a blocked execution state, not a benchmark failure. Provider access and isolation smoke tests remain separate live gates.
 
-## Local LAYA deployment
+## Local infrastructure
 
-Copy `.env.example` to ignored `.env`, configure independent random `LAYA_API_KEY` and `POSTGRES_PASSWORD` values, then run preflight before starting services. Never place provider keys in source control.
+Copy `.env.example` to ignored `.env`, configure an independent random `POSTGRES_PASSWORD`, then run preflight before starting services. Never place provider keys in source control or `.env`.
 
 ```powershell
-docker compose --profile decision up --build -d --wait laya
 docker compose --profile control up -d --wait postgres
-.\.venv\Scripts\python.exe -m prototypes.laya.probe --output .local/laya-probe.json
 ```
 
-The Compose source/checkpoint are pinned; live build, CPU execution, cache persistence, resource behavior and model hashes must still be verified before ticket 03 is complete. Only LAYA's host port `127.0.0.1:8001` is published. A future containerized FastAPI adapter uses `http://laya:8000` on its private network. No public LAYA endpoint or benchmark-container access is configured.
-
-`compose.yaml` currently defines infrastructure only. Starting it does not create a web/API application. First startup downloads model weights into a persistent named cache; offline restarts can set `HF_HUB_OFFLINE=1` after successful provisioning. No NVIDIA dependencies or all-checkpoint preload is configured.
+`compose.yaml` currently defines PostgreSQL only; starting it does not create a web/API application. See [local setup](docs/engineering/local-setup.md). Model access is not a service: connect your CLI or API provider in the app. Tests use fake CLIs and fake HTTP and make no real model calls.
 
 ## Engineering map
 
@@ -50,6 +48,6 @@ The Compose source/checkpoint are pinned; live build, CPU execution, cache persi
 - [Proposed OpenAPI](packages/contracts/generated/openapi.json), [JSON Schema](packages/contracts/generated/schema.json), [specifications and traceability](docs/specs/08-release-traceability.md).
 - [Roadmap](docs/roadmap.md), [first ticket](.scratch/harnessarena/issues/01-planning.md), [contribution guide](CONTRIBUTING.md).
 
-The first demonstrator targets one fixture, two harnesses using the same coding model, and three independent trials per pairing. The full MVP adds ten curated tasks, reproducible repeated reports, profile workflows, central LAYA selection and explicit fallback, plus a separate verified global leaderboard. Synthetic fixtures and upstream performance numbers are never HarnessArena benchmark results.
+The first demonstrator targets one fixture, two harnesses using the same coding model, and three independent trials per pairing. The full MVP adds ten curated tasks, reproducible repeated reports, profile workflows, recommendation by your connected model and explicit fallback, plus a separate verified global leaderboard. Synthetic fixtures and upstream performance numbers are never HarnessArena benchmark results.
 
 Original project code targets Apache-2.0. Upstream harness/model/runtime licenses remain independent; see [third-party policy](THIRD_PARTY_NOTICES.md). Primary challenge: [Best Open-Source AI Project](https://www.mlh.com/events/hacktoberfest-hack-day-pune-x-fair/challenges/01a0d987-0c41-12ea-13ac-5b85755dc2f3). Public replay and a local live demo do not require paid cloud hosting.

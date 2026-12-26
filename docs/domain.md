@@ -1,6 +1,6 @@
 # Domain and invariants
 
-The product recommends a candidate using confirmed preferences and actual benchmark observations. Gemma interviews the developer; LAYA makes the central finite-choice selection after deterministic validation, constraint filtering and measurement normalization. The deterministic weighted baseline remains inspectable and supplies a labeled fallback. Neither model supplies benchmark values.
+The product recommends a candidate using confirmed preferences and actual benchmark observations. The user's connected model interviews the developer and makes the central finite-choice selection after deterministic validation, constraint filtering and measurement normalization. The deterministic weighted baseline remains inspectable and supplies a labeled fallback. The model supplies no benchmark values.
 
 ## Boundaries
 
@@ -24,7 +24,7 @@ A profile confirmation does not authorize spending. An evaluation approval autho
 | Experiment | Visibility, approved plan, runs and lifecycle |
 | Run | Immutable manifest, task/candidate/trial, attempt history |
 | Attempt | Worker lease token, status, timestamps, metrics and artifact hashes |
-| Recommendation | Profile version, evidence snapshot, constraints, baseline, LAYA comparisons and fallback reason |
+| Recommendation | Profile version, evidence snapshot, constraints, baseline, model comparisons, deciding model identity and fallback reason |
 | Publication | Reviewed global evidence snapshot, redaction record and artifact allowlist |
 
 ## Invariants
@@ -39,7 +39,7 @@ A profile confirmation does not authorize spending. An evaluation approval autho
 8. Private profile and personal benchmark evidence cannot enter public prompts, aggregates or exports by default.
 9. Public aggregate membership requires verified curated provenance and reviewed redaction.
 10. Weight edits rerank the existing evidence snapshot without mutating measurements. Missing positively weighted evidence yields insufficient evidence; weight redistribution is prohibited.
-11. A LAYA response is schema-validated and evidence-bound. Cycles and inconsistent comparisons produce a partial/uncertain result, never an invented total ranking.
+11. A connected-model response is schema-validated and evidence-bound. Cycles and inconsistent comparisons produce a partial/uncertain result, never an invented total ranking.
 
 ## Lifecycles
 

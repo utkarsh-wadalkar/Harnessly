@@ -2,7 +2,7 @@
 
 ## Adapter contract
 
-Each adapter implements prepare(config), execute(task, model, budgets), collect_artifacts() and terminate(). It reports installed harness/adapter versions and exact model/provider details. OpenCode is probed first, then Aider against identical Qwen endpoint and fixture conditions; differing tools and prompts are disclosed.
+Each adapter implements prepare(config), execute(task, model, budgets), collect_artifacts() and terminate(). It reports installed harness/adapter versions and exact model/provider details. OpenCode is probed first, then Aider against the identical connected provider, model and fixture conditions; differing tools and prompts are disclosed.
 
 ## Isolation and evidence
 

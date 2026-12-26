@@ -9,27 +9,28 @@ flowchart TD
     Developer[Developer / invited local judge] --> Web[Next.js frontend - planned]
     Web --> API[Local FastAPI - planned]
     API --> DB[(PostgreSQL records and leases)]
-    API --> Gemma[Hosted Gemma 4 interview]
+    API --> Interview[Interview]
     API --> Decision[Decision adapter and orchestration]
-    Decision --> LAYA[Private CPU laya-serve]
+    Interview --> Conn[User's connected CLI or API model]
+    Decision --> Conn
     Worker[Trusted local worker] -->|Outbound claim / heartbeat / results| API
     Worker --> Agents[Separate ephemeral coding containers]
     Agents --> Gateway[Attempt-scoped model gateway]
-    Gateway --> Coding[Hosted open-weight coding model]
+    Gateway --> Conn
     Worker --> Grader[Fresh network-denied grader]
     API --> Artifacts[(Private local artifacts)]
     Artifacts --> Review[Maintainer verification and redaction]
     Review --> Replay[Public verified replay / global leaderboard]
 ```
 
-The arrows describe planned interfaces. Task containers have no route to LAYA, PostgreSQL, hidden graders, host credentials or Docker control. A public replay is a sanitized export and does not expose the local control plane.
+The arrows describe planned interfaces. Task containers have no route to the model connection's credentials, PostgreSQL, hidden graders, host credentials or Docker control. A public replay is a sanitized export and does not expose the local control plane.
 
 ```mermaid
 sequenceDiagram
     participant D as Developer
     participant A as API
     participant W as Worker
-    participant L as LAYA
+    participant M as User's connected model
     D->>A: Confirm profile version
     A-->>D: Immutable plan hash and effective budgets
     D->>A: Explicit approval of that hash
@@ -38,8 +39,8 @@ sequenceDiagram
     A-->>W: Lease, fencing token, pinned manifest
     W->>W: Execute, independently grade, hash artifacts
     W->>A: Fenced completion and evidence
-    A->>L: Confirmed preferences plus verified metrics
-    L-->>A: Typed pairwise choices and raw probabilities
+    A->>M: Confirmed preferences plus verified metrics
+    M-->>A: Typed pairwise choices and raw probabilities
     A-->>D: Evidence-backed harness/model recommendation or labeled fallback
 ```
 
@@ -49,11 +50,14 @@ The worker polls outbound for authorized work and uploads bounded evidence throu
 
 ## Inference boundaries
 
-- Gemma interview: hosted Google AI Studio `gemma-4-26b-a4b-it`; provider support, license/terms, credentials, eligibility and budgets must pass the live probe.
-- Coding comparison: OpenCode and Aider use the same hosted `Qwen3-Coder-30B-A3B-Instruct` endpoint and recorded model identifier. Adapter capability differences are disclosed.
-- Decision: official `laya-serve` using a CPU-compatible typed-decision-only model, loopback `127.0.0.1:8001`, persistent model cache, at most 2 CPUs and 4 GiB memory. No public LAYA endpoint or GPU dependency.
+All model work goes through one connection the user chose ([ADR 010](adr/010-user-connected-model.md)); Harnessly ships and hosts no model.
 
-No endpoint availability, free-tier entitlement or cost is presumed. Hosted requests remain disabled until credentials, actual eligibility, caps and provider conditions are verified. A failed LAYA startup or uncertain output produces a visible deterministic fallback.
+- Connection: a CLI provider (`claude_code`, `codex`, `opencode`) on its own sign-in, or an API provider (`anthropic`, `openai`, `openai_compatible`) with a key from an environment variable or the OS credential store. Code: `packages/providers`, `packages/connection`.
+- Interview: `packages/interview` runs at most three requests on the connection and validates a `ProfileDraft` with exact-quote evidence.
+- Coding comparison: OpenCode and Aider use the same connected provider and model. The model identity is recorded as the connection reports it, or `unknown` with a reason; `packages/benchmark` refuses comparisons unless provider and model are identical and known.
+- Decision: `packages/decision` asks the connection for a pairwise choice and strictly validates it. Probabilities are uncalibrated.
+
+No availability, quota or cost is presumed. Requests stay disabled until the user's connection is signed in or keyed. A connection failure or invalid output produces a visible deterministic fallback.
 
 ## Request and execution path
 
@@ -65,7 +69,7 @@ No endpoint availability, free-tier entitlement or cost is presumed. Hosted requ
 6. Worker starts a fresh hardened container, invokes one adapter and records bounded events.
 7. Independent grading evaluates the patch using a grader unavailable to the coding agent.
 8. Worker finalizes evidence only while its fencing token remains current; retries use new attempt IDs.
-9. Deterministic preprocessing enforces constraints, comparability, direction and missing evidence. LAYA compares at most eight eligible candidates: at most 28 unordered pairs and 56 calls including reversed-order checks; deterministic fallback is recorded where required.
+9. Deterministic preprocessing enforces constraints, comparability, direction and missing evidence. The connected model compares at most eight eligible candidates: at most 28 unordered pairs and 56 calls including reversed-order checks; deterministic fallback is recorded where required.
 10. Public evidence enters an explicit redaction/review/publication path.
 
 ## API contract
@@ -92,15 +96,15 @@ Containers run non-root, drop capabilities, prohibit privileged mode and host Do
 
 ## Observability and failure behavior
 
-Structured events include experiment/run/attempt IDs, manifest digest and lease token without secrets. Readiness distinguishes database, worker, Docker, provider and LAYA readiness. Unavailable LAYA alone does not masquerade as a measured LAYA recommendation. Quota exhaustion, timeout, cancellation, stale lease and provider denial remain explicit outcomes.
+Structured events include experiment/run/attempt IDs, manifest digest and lease token without secrets. Readiness distinguishes database, worker, Docker and provider connection readiness. An unavailable connection alone does not masquerade as a model recommendation. Quota exhaustion, timeout, cancellation, stale lease and provider denial remain explicit outcomes.
 
 ## Repository module layout
 
-`apps/web`, `apps/api` and `apps/worker` are entry points. `packages/domain` owns pure state/constraint logic; `contracts` owns wire types; `interview` owns Gemma/provider extraction; `decision` owns typed LAYA orchestration and the audited baseline; `evaluation` owns controlled execution/grading; `harness_adapters` owns the adapter contract; `persistence` owns PostgreSQL transactions/leases; `artifacts` owns verified private storage and sanitized export. Callers use module entry points rather than internal imports. Domain logic does not import HTTP, Docker or persistence implementations.
+`apps/web`, `apps/api` and `apps/worker` are entry points. `packages/domain` owns pure state/constraint logic; `contracts` owns wire types; `providers` and `connection` own the user's model connection; `interview` owns extraction on it; `decision` owns typed pairwise orchestration and the audited baseline; `benchmark` owns result comparability; `evaluation` owns controlled execution/grading; `harness_adapters` owns the adapter contract; `persistence` owns PostgreSQL transactions/leases; `artifacts` owns verified private storage and sanitized export. Callers use module entry points rather than internal imports. Domain logic does not import HTTP, Docker or persistence implementations.
 
 `benchmarks` separates manifests, visible fixtures, graders and reference fixes. `prototypes` contains independently runnable integration probes, whose fixtures are marked synthetic. `tests/integration`, `tests/runner`, and `tests/e2e` validate the accepted seams. Unimplemented module directories are design reservations, not runnable placeholders.
 
 ## Decision records and specifications
 
-Eight accepted decision records cover [local execution](adr/001-local-execution.md), [PostgreSQL leases](adr/002-postgres-leases.md), [model boundaries](adr/003-model-boundaries.md), [typed selection](adr/004-typed-selection.md), [public evidence](adr/005-public-evidence.md), [immutable approval](adr/006-immutable-approval.md), [benchmark method](adr/007-benchmark-method.md) and [license/release](adr/008-license-release.md). Detailed contracts include [execution](specs/03-execution.md), [decision](specs/04-decision.md) and [release/traceability](specs/08-release-traceability.md).
+Ten decision records cover [local execution](adr/001-local-execution.md), [PostgreSQL leases](adr/002-postgres-leases.md), [typed selection](adr/004-typed-selection.md), [public evidence](adr/005-public-evidence.md), [immutable approval](adr/006-immutable-approval.md), [benchmark method](adr/007-benchmark-method.md), [license/release](adr/008-license-release.md), the [provider interface](adr/009-provider-interface.md) and the [user-connected model](adr/010-user-connected-model.md), which replaces the old [model boundaries](adr/003-model-boundaries.md). Detailed contracts include [execution](specs/03-execution.md), [decision](specs/04-decision.md) and [release/traceability](specs/08-release-traceability.md).
 

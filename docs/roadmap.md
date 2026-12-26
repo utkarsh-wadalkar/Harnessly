@@ -6,9 +6,9 @@ All tickets start **planned**. A ticket becomes complete only with its acceptanc
 | --- | --- | --- |
 | 01 | Planning contracts and traceability | — |
 | 02 | Windows/Docker/provider preflight | 01 |
-| 03 | Local CPU LAYA service probe | 02 |
-| 04 | LAYA evaluation and confidence gates | 03 |
-| 05 | Hosted Gemma feasibility probe | 01 |
+| 03 | Connected-model decision probe (fake CLI/HTTP, then live) | 02 |
+| 04 | Decision evaluation and confidence gates | 03 |
+| 05 | Interview feasibility probe on the connected model | 01 |
 | 06 | Safe curated fixture and grading boundary | 02 |
 | 07 | OpenCode same-model adapter probe | 06 |
 | 08 | Aider same-model adapter probe | 07 |
@@ -17,7 +17,7 @@ All tickets start **planned**. A ticket becomes complete only with its acceptanc
 | 11 | PostgreSQL fenced leases | 10 |
 | 12 | Recovery, cancellation and cleanup | 11 |
 | 13 | Local live experiment viewer | 08, 12 |
-| 14 | Evidence-bound LAYA recommendations | 04, 13 |
+| 14 | Evidence-bound recommendations on the connected model | 04, 13 |
 | 15 | Reviewed public replay publication | 13 |
 | 16 | Ten-task curated pack | 06 |
 | 17 | Repeated trials and uncertainty | 13, 16 |
@@ -25,5 +25,5 @@ All tickets start **planned**. A ticket becomes complete only with its acceptanc
 
 Tickets are local Markdown files under [.scratch/harnessarena/issues](../.scratch/harnessarena/issues/01-planning.md). The critical path is feasibility → safe execution → approved durable runs → evidence viewer → evaluated recommendations and public replay → release. UI work uses labeled fixtures until live evidence is available; fixture data cannot be presented as benchmark results.
 
-The MVP has no Redis, GPU, arbitrary repository intake, public LAYA deployment, live API tunnel or guaranteed free inference. Future enhancements require new decisions and cannot weaken the approved-plan or privacy boundaries.
+The MVP has no Redis, GPU, arbitrary repository intake, shipped or hosted model, live API tunnel or guaranteed free inference. Future enhancements require new decisions and cannot weaken the approved-plan or privacy boundaries.
 

@@ -27,6 +27,6 @@ requiring a specific hosted or local model. This ADR adds `packages/providers/`.
   HTTPS and a key.
 - Official third-party OAuth, if vendors offer it, is only a possible later option.
 
-## Unchanged for now
-The Gemma, Qwen and LAYA roles in [ADR 003](003-model-boundaries.md) are
-unchanged. Their removal or replacement is planned for parts 2 and 3.
+## Follow-up
+Part 1 removed the Gemma, Qwen and LAYA roles from code; [ADR 010](010-user-connected-model.md)
+replaces [ADR 003](003-model-boundaries.md) and records that all model work uses the user's connection.
