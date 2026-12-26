@@ -1,5 +1,7 @@
 # 04: Evaluate LAYA typed decisions and calibration
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): LAYA does not exist in this project; there is no LAYA evaluation. Recommender output is validated strictly and its probabilities stay uncalibrated. Wording below is historical.
+
 Status: planned
 Dependencies: [03](03-laya-server.md)
 Specification: [docs/specs/04-decision.md](../../../docs/specs/04-decision.md)

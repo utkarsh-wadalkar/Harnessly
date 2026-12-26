@@ -1,5 +1,7 @@
 # 14: Select candidates using evaluated LAYA and real metrics
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): the pairwise decision is made by the user's connected model, not LAYA; the deterministic fallback stays labeled. Wording below is historical.
+
 Status: planned
 Dependencies: [04](04-laya-eval.md), [13](13-live-viewer.md)
 Specification: [docs/specs/04-decision.md](../../../docs/specs/04-decision.md)

@@ -109,6 +109,7 @@ class CliProvider(Provider):
     executable: ClassVar[str]
     status_args: ClassVar[tuple[str, ...]]
     login_args: ClassVar[tuple[str, ...]]
+    install_hint: ClassVar[str] = ""  # official install command, shown when not installed
 
     def __init__(self, executable_path: str | None = None, search_path: str | None = None,
                  env: Mapping[str, str] | None = None, timeout: float | None = None,
@@ -164,7 +165,8 @@ class CliProvider(Provider):
         exe = self._locate()
         if exe is None:
             return Detection(DetectionStatus.NOT_INSTALLED, None,
-                             f"{self.executable} not found on PATH")
+                             f"{self.executable} not found on PATH"
+                             + (f"; install: {self.install_hint}" if self.install_hint else ""))
         try:
             result = self._run(exe, self.status_args, self._timeout or DETECT_TIMEOUT)
         except ProviderError:
@@ -200,6 +202,7 @@ class ClaudeCodeProvider(CliProvider):
     id = "claude_code"
     display_name = "Claude Code"
     executable = "claude"
+    install_hint = "npm install -g @anthropic-ai/claude-code"
     status_args = ("auth", "status")
     login_args = ("auth", "login")
 
@@ -216,6 +219,7 @@ class CodexProvider(CliProvider):
     id = "codex"
     display_name = "Codex"
     executable = "codex"
+    install_hint = "npm install -g @openai/codex"
     status_args = ("login", "status")
     login_args = ("login",)
 
@@ -231,6 +235,7 @@ class OpenCodeProvider(CliProvider):
     id = "opencode"
     display_name = "OpenCode"
     executable = "opencode"
+    install_hint = "npm install -g opencode-ai"
     status_args = ("auth", "list")
     login_args = ("auth", "login")
 

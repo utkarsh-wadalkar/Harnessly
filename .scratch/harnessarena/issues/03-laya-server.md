@@ -1,5 +1,7 @@
 # 03: Probe official CPU LAYA service
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): no local LAYA service is built, pinned or probed; the recommender runs on the user's connection (`packages/decision`). Replacement scope is in the roadmap. Wording below is historical.
+
 Status: planned
 Dependencies: [02](02-preflight.md)
 Specification: [docs/specs/01-preflight.md](../../../docs/specs/01-preflight.md)

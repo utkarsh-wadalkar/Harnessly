@@ -15,6 +15,19 @@ Current milestone: architecture/contracts and feasibility tooling. The applicati
 - A model connection of your own for live use: a signed-in CLI, or an API key in the provider's environment variable or OS credential store. No GPU and no local model are required.
 - Defaults reserve resources for PostgreSQL/control modules and one benchmark container. Preflight rejects insufficient resources.
 
+## Choose your model connection
+
+```bash
+uv venv && uv pip install -e ".[dev,keyring]"
+python -m scripts.provider list                      # providers, status, chosen one
+python -m scripts.provider connect claude_code       # CLI: checks sign-in, prints install/login command
+python -m scripts.provider connect anthropic         # API: hidden key prompt (or pipe the key on stdin)
+python -m scripts.provider test anthropic --model M  # one tiny completion; ok or a safe error code
+python -m scripts.provider use anthropic --model M   # save the choice
+```
+
+Sign in to a CLI with its own login: `claude auth login`, `codex login`, `opencode auth login` (install hints are printed when missing). API providers: `anthropic`, `openai`, `openai_compatible` (needs `--model`; base URL from `OPENAI_COMPATIBLE_BASE_URL`). API keys go only to the OS credential store (or the provider's environment variable); they are never printed or written to any file. The choice (provider id and model, no secrets) is saved in ignored `.local/provider.json`. Commands exit nonzero on failure. Run the checks with `python -m pytest`, `python -m scripts.export_contracts --check` and `python -m scripts.validate_project`.
+
 ## Validate the current milestone
 
 ```powershell

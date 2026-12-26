@@ -19,3 +19,7 @@ Why: the user already has model access they trust and pay for. Using it avoids o
 Tradeoff: results depend on the connected model and are comparable only for the same provider and model. Quality and cost vary by user, and a CLI may not report its model (recorded as unknown, which blocks cross-harness comparison). Recommendations lose the earlier fixed, separately validated decision model; the baseline and its labeled fallback carry that gap. Live behavior of the CLI commands is still unverified (see [providers](../engineering/providers.md)).
 
 The earlier evaluation tickets for the removed models are obsolete; the roadmap carries the replacement scope.
+
+## Provider command and saved choice
+
+`python -m scripts.provider` has `list`, `connect`, `test` and `use`. `use` writes only the provider id and model to the git-ignored `.local/provider.json` (override with `HARNESSLY_PROVIDER_CONFIG`). `packages/connection/config.py` builds the connection, interviewer, coding source and recommender from that file. API keys are stored only in the OS credential store (`keyring`), read from a hidden prompt or from stdin when not a terminal; they are never printed or written to config. Decisions: a missing config is an error with the exact `use` command, not a silent default; `use` saves even when the provider is not yet connected and prints a note; install hints are the official npm packages of each CLI and are unverified live.

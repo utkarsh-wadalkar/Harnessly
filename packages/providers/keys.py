@@ -58,3 +58,14 @@ def resolve_key(env_var: str, environ: Mapping[str, str] | None = None) -> Secre
         if stored and stored.strip():
             return SecretStr(stored.strip())
     return None
+
+
+def store_key(env_var: str, value: str) -> None:
+    """Save a key in the OS credential store only. Raises RuntimeError if none is available."""
+    module = _keyring_module()
+    if module is None:
+        raise RuntimeError("keyring_unavailable")
+    try:
+        module.set_password(KEYRING_SERVICE, env_var, value)
+    except Exception:
+        raise RuntimeError("keyring_unavailable") from None

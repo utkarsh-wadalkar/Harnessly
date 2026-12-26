@@ -1,5 +1,7 @@
 # 07: Probe OpenCode on shared Qwen model
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): OpenCode runs on the user's connected provider and model, not a shared hosted model; comparison needs identical known provider and model. Wording below is historical.
+
 Status: planned
 Dependencies: [06](06-safe-fixture.md)
 Specification: [docs/specs/03-execution.md](../../../docs/specs/03-execution.md)
