@@ -24,4 +24,4 @@ Generate public schemas from `packages/contracts/models.py`; `python -m scripts.
 
 Use scoped subagents for independent work with explicit file ownership; choose cheaper models for bounded mechanical tasks. Avoid duplicate reviews/tests. This repository's runtime prohibits git commits. Do not commit, push, publish external issues or submit a challenge unless a later governing instruction permits that operation.
 
-When a task actually needs Utkarsh's personal history, first read `D:\ALL Programming\obsidian_mem\chatgpt-to-obsidian\utkarsh-vault\AGENTS.md`; project requirements alone do not require that vault.
+When a task actually needs the owner's personal history, ask them where their personal notes are and follow the instructions there; project requirements alone do not require it. Do not write private paths, names or addresses into this repository.
