@@ -19,6 +19,7 @@ Current milestone: architecture/contracts and feasibility tooling. The applicati
 
 ```bash
 uv venv && uv pip install -e ".[dev,keyring]"
+source .venv/bin/activate                            # Windows: .venv\Scripts\activate
 python -m scripts.provider list                      # providers, status, chosen one
 python -m scripts.provider connect claude_code       # CLI: checks sign-in, prints install/login command
 python -m scripts.provider connect anthropic         # API: hidden key prompt (or pipe the key on stdin)
@@ -26,7 +27,7 @@ python -m scripts.provider test anthropic --model M  # one tiny completion; ok o
 python -m scripts.provider use anthropic --model M   # save the choice
 ```
 
-Sign in to a CLI with its own login: `claude auth login`, `codex login`, `opencode auth login` (install hints are printed when missing). API providers: `anthropic`, `openai`, `openai_compatible` (needs `--model`; base URL from `OPENAI_COMPATIBLE_BASE_URL`). API keys go only to the OS credential store (or the provider's environment variable); they are never printed or written to any file. The choice (provider id and model, no secrets) is saved in ignored `.local/provider.json`. Commands exit nonzero on failure. Run the checks with `python -m pytest`, `python -m scripts.export_contracts --check` and `python -m scripts.validate_project`.
+Sign in to a CLI with its own login: `claude auth login`, `codex login`, `opencode auth login` (install hints are printed when missing). API providers: `anthropic`, `openai`, `openai_compatible` (needs `--model`; base URL from `OPENAI_COMPATIBLE_BASE_URL`). API keys go only to the OS credential store (or the provider's environment variable); they are never printed or written to any file. The choice (provider id and model, no secrets) is saved in ignored `.local/provider.json`. CLI connections cannot limit output tokens and do not report which model ran: their results record the model as `unknown`, so comparing two harnesses needs an API connection that reports its model. Commands exit nonzero on failure. Run the checks with `python -m pytest`, `python -m scripts.export_contracts --check` and `python -m scripts.validate_project`.
 
 ## Validate the current milestone
 
@@ -49,10 +50,10 @@ Preflight returns nonzero for unavailable prerequisites; that is a blocked execu
 Copy `.env.example` to ignored `.env`, configure an independent random `POSTGRES_PASSWORD`, then run preflight before starting services. Never place provider keys in source control or `.env`.
 
 ```powershell
-docker compose --profile control up -d --wait postgres
+docker compose --profile control up -d --remove-orphans --wait postgres
 ```
 
-`compose.yaml` currently defines PostgreSQL only; starting it does not create a web/API application. See [local setup](docs/engineering/local-setup.md). Model access is not a service: connect your CLI or API provider in the app. Tests use fake CLIs and fake HTTP and make no real model calls.
+`compose.yaml` currently defines PostgreSQL only; starting it does not create a web/API application. See [local setup](docs/engineering/local-setup.md). Model access is not a service: choose your CLI or API provider with `python -m scripts.provider use <provider>`. `--remove-orphans` stops a container left from an earlier version (such as the removed LAYA model server) and keeps the PostgreSQL volume. Tests use fake CLIs and fake HTTP and make no real model calls.
 
 ## Engineering map
 

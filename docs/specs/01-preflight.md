@@ -6,7 +6,7 @@ Preflight records OS, WSL2/Docker Desktop availability, Docker CLI/version, engi
 
 The model connection is the user's own CLI or API provider (see [ADR 010](../adr/010-user-connected-model.md)); no model service runs locally. Preflight reports, per provider, whether it is detected and signed in or keyed, using only the provider's own status command or an environment/credential-store presence flag. Raw status output is discarded and keys are never printed.
 
-Provider probe: confirm the chosen connection is detected, signed in or keyed, and returns a structured extraction on a non-personal fixture. Coding probes use the same connected provider and model. Quota, entitlement and zero cost are never assumed.
+Provider probe: confirm the chosen connection is detected, signed in or keyed, and returns a structured extraction on a non-personal fixture. A key is required except for an OpenAI-compatible endpoint on a loopback address (localhost, 127.0.0.0/8, ::1), which may need none. Coding probes use the same connected provider and model. Quota, entitlement and zero cost are never assumed.
 
 ## Acceptance scenarios
 

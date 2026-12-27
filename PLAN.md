@@ -126,7 +126,7 @@ Record decisions for:
 
 ### Interview
 
-The interview runs on the user's chosen connection ([ADR 010](docs/adr/010-user-connected-model.md)): at most three requests (two turns and one extraction), producing a schema-validated `ProfileDraft` whose evidence quotes are exact substrings of the user's answers. All inferred constraints require confirmation. Store final responses and extraction provenance; keep preferences out of benchmark prompts. Live behavior of each CLI remains unverified.
+The interview runs on the user's chosen connection ([ADR 010](docs/adr/010-user-connected-model.md)): at most four requests (two turns, one extraction and at most one extraction retry), counted per interview, producing a schema-validated `ProfileDraft` whose evidence quotes are exact substrings of the user's answers. All inferred constraints require confirmation. Store final responses and extraction provenance; keep preferences out of benchmark prompts. Live behavior of each CLI remains unverified.
 
 ### Preference-aware selection
 
@@ -149,7 +149,7 @@ When the connection is unavailable, its output fails validation, or it cannot re
 
 OpenCode and Aider are the initial adapter candidates. Both document OpenAI-compatible endpoints, but exact shared-model compatibility requires live validation. [OpenCode](https://docs.opencode.ai/docs/providers/), [Aider](https://aider.chat/docs/llms/openai-compat.html)
 
-Both harnesses use the same user-connected provider and model; a comparison is refused unless provider and model are identical and known. Record the model as reported by the connection, and mark it unknown (with a reason) when it is not reported.
+Both harnesses use the same user-connected provider and model; a comparison is refused unless provider and model are identical and known. Record the model as reported by the connection, and mark it unknown (with a reason) when it is not reported; the requested model is never recorded in its place. The CLIs do not report their model, so CLI results are unknown and cannot be compared harness-only.
 
 Every attempt pins task snapshot, base commit, harness version, adapter version, model/provider, image digest, grader version, sampling controls, and effective limits. Unsupported controls are recorded rather than silently claimed.
 
@@ -157,7 +157,7 @@ Default to one benchmark container at a time. Containers use non-root execution,
 
 A fresh grader container applies the validated patch to a clean snapshot, then executes hidden tests without inference access. Timeout, cancellation, cleanup, bounded logs, and partial artifacts are required behavior.
 
-Request/token caps apply to every connection; monetary cost remains unknown unless verifiable. Dispatch fails closed when the connection is unavailable or not signed in.
+Request caps apply to every connection. Output token caps apply to API connections only: the supported CLIs have no output token limit, which is recorded rather than claimed. Monetary cost remains unknown unless verifiable. Dispatch fails closed when the connection is unavailable or not signed in.
 
 ### Versioned interfaces
 

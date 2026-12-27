@@ -18,19 +18,33 @@ class MyToolProvider(CliProvider):
     login_args = ("login",)
 
     def build_args(self, request):
-        return ["run", self._prompt(request)]
+        return ["run"]  # the prompt is sent on stdin, never in argv
 ```
 
 Rules: never read credential files, never put secrets in messages (use
 `ProviderError(code, message, secrets)` or `redact`), and keep `detail` text safe.
 
+What each connection can promise:
+- Model: a result records only the model the provider reported. The CLIs' text output
+  does not name the model, so CLI results record `unknown` with a reason (the requested
+  model is named in the reason, not used as the identifier). Harness-only comparisons
+  refuse unknown models, so they need an API connection that reports its model.
+- Output tokens: API providers send `max_tokens` (`max_completion_tokens` for OpenAI).
+  None of the three CLIs has an output token limit (help text checked for claude 2.1.348,
+  codex-cli 0.180.0 and opencode 2.5.1), so `CliProvider.enforces_max_tokens` is `False`
+  and `python -m scripts.provider list` says so.
+- Time: a CLI on timeout is killed with its whole process tree (`taskkill /T` on Windows,
+  the process group elsewhere). An API request has one deadline for connect and all reads.
+
 ## Testing
-Never use the real network or real CLIs. For CLIs, write a tiny executable
-script into `tmp_path`, and pass `search_path=str(tmp_path)` (or
-`executable_path=`). For API providers pass `transport=fake` where
+Never use the real network, real CLIs or the real OS keyring. For CLIs, write a fake
+with `write_fake_cli` (`tests/providers/fakecli.py`) into `tmp_path`, and pass
+`search_path=str(tmp_path)` (or `executable_path=`). The fake is a POSIX sh script;
+on Windows it gets a `.cmd` launcher, the same way npm installs the real CLIs, and needs
+the `sh` from Git for Windows. For API providers pass `transport=fake` where
 `fake(method, url, headers, body, timeout, max_bytes) -> (status, bytes)`.
-Keyring can be faked by putting a module in `sys.modules["keyring"]`.
-See `tests/providers/`.
+Fake the keyring by putting a module in `sys.modules["keyring"]`; `test_providers.py`
+does this for every test. See `tests/providers/`.
 
 ## Unverified CLI details
 Commands were taken from the brief and third-party summaries of vendor docs,

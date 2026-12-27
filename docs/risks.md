@@ -4,7 +4,7 @@
 | --- | --- |
 | Docker engine stopped / isolation unverified | Elevated checks found Docker CLI 29.8.2, Compose 5.5.1 and stopped Ubuntu/docker-desktop WSL2 distributions. Compose syntax validates, but the Linux daemon is stopped and startup was declined. Block execution until local engine and live isolation/limit checks pass. |
 | No usable model connection | Keep model calls disabled until the user's CLI is signed in or their key is present; report presence flags and safe error codes only; never log or store keys. |
-| Cost and quota unknown | The user's provider bills the user; enforce request/token caps, keep cost unknown unless verifiable, never promise cost-free inference. |
+| Cost and quota unknown | The user's provider bills the user; enforce request caps, and output token caps where the connection supports them (API providers; the CLIs cannot limit output tokens); keep cost unknown unless verifiable, never promise cost-free inference. |
 | CLI behavior differs from documented commands | CLI invocations are unverified against installed tools ([providers](engineering/providers.md)); verify live per CLI, treat failures as unavailable and label fallback. |
 | Connected model not reported or varies by user | Record the model as reported or `unknown` with a reason; refuse harness comparisons unless provider and model are identical and known. |
 | Uncalibrated selection quality | Use fixed 120 labeled cases with disjoint 40 development/40 calibration/40 test splits; gates are 90% accepted accuracy, 50% coverage, 95% swap consistency. No confidence claims until calibration evidence exists. |
