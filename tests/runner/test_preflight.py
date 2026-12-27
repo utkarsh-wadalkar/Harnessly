@@ -44,7 +44,7 @@ def test_enough_linux_resources_and_windows_wsl2_are_ready():
         ({**ready_probe(), "docker_info": {"OSType": "linux", "NCPU": "bad", "MemTotal": 8}}, "docker_resources"),
         ({**ready_probe(), "docker_info": "not-json"}, "docker_engine"),
         ({**ready_probe(), "compose": {"available": False}}, "compose"),
-        ({**ready_probe(), "docker_info": {"OSType": "linux", "NCPU": 2, "MemTotal": 5 * 1024**3}}, "docker_resources"),
+        ({**ready_probe(), "docker_info": {"OSType": "linux", "NCPU": 2, "MemTotal": 3 * 1024**3}}, "docker_resources"),
     ],
 )
 def test_failed_or_insufficient_evidence_blocks_readiness(probe, check):
@@ -53,7 +53,7 @@ def test_failed_or_insufficient_evidence_blocks_readiness(probe, check):
     assert check in {item["name"] for item in result["checks"] if item["status"] == "fail"}
 
 
-@pytest.mark.parametrize("quotas", [{"laya_cpus": 0}, {"laya_memory_gib": float("nan")}, {"benchmark_concurrency": 1.5}])
+@pytest.mark.parametrize("quotas", [{"control_cpus": 0}, {"control_memory_gib": float("nan")}, {"benchmark_concurrency": 1.5}])
 def test_invalid_quota_configuration_is_rejected(quotas):
     with pytest.raises(ValueError):
         assess_host(ready_probe(), quotas=quotas)
@@ -141,7 +141,7 @@ def test_overflow_quota_is_structured_failure_in_assessment_and_cli(monkeypatch,
     with pytest.raises(ValueError):
         assess_host(ready_probe(), {"benchmark_concurrency": 10**1000})
     with pytest.raises(ValueError):
-        assess_host(ready_probe(), {"laya_memory_gib": 1e308})
+        assess_host(ready_probe(), {"control_memory_gib": 1e308})
 
     monkeypatch.setattr("apps.worker.preflight.collect_host_probe", lambda **kwargs: ready_probe())
     code = main(["--benchmark-concurrency", str(10**1000)])
@@ -149,7 +149,7 @@ def test_overflow_quota_is_structured_failure_in_assessment_and_cli(monkeypatch,
     assert code != 0
     assert output["status"] == "blocked"
     assert output["checks"][0]["name"] == "configuration"
-    code = main(["--laya-memory-gib", "1e308"])
+    code = main(["--control-memory-gib", "1e308"])
     output = json.loads(capsys.readouterr().out)
     assert code != 0
     assert output["status"] == "blocked"
@@ -333,7 +333,7 @@ def test_docker_info_probe_requests_and_parses_only_required_projection():
         "ServerVersion": "29.8.2", "Driver": "overlayfs",
     }
     result = assess_host(probe)
-    assert result["ready"] is False
+    assert result["ready"] is True
     assert next(item for item in result["checks"] if item["name"] == "docker_engine")["provenance"] == (
         "docker info projected JSON fields: OSType,NCPU,MemTotal,ServerVersion,Driver"
     )

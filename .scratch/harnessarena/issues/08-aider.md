@@ -1,5 +1,7 @@
 # 08: Probe Aider under comparable conditions
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): Aider runs on the same user-connected provider and model as OpenCode, not a shared hosted model. Wording below is historical.
+
 Status: planned
 Dependencies: [07](07-opencode.md)
 Specification: [docs/specs/03-execution.md](../../../docs/specs/03-execution.md)

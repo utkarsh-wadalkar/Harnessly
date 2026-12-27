@@ -1,37 +1,24 @@
-# Configured coding model source
+# Coding model source
 
-`CODING_ENDPOINT` is the operator's OpenAI-compatible API base URL, such as
-`http://127.0.0.1:20128/v1`. Set `CODING_MODEL` to one model ID returned by
-that source's `GET /models`. `CODING_API_KEY` is optional for a local proxy and
-stays in ignored local configuration. The read-only catalogue probe reads these
-three values from `.env`, with process environment values taking precedence:
+Coding requests use the user's chosen connection, the same one as the interview and the
+recommendation ([ADR 010](../adr/010-user-connected-model.md)). Choose it with
+`python -m scripts.provider use <provider>`; `packages.connection.config.coding_source_from_config()`
+loads that choice from ignored `.local/provider.json`.
 
-```powershell
-.venv/Scripts/python.exe -m prototypes.harnesses.model_catalog --container
-```
+`packages/harness_adapters/coding_source.py` sends text-only requests through the
+connection and returns the text plus the model identity:
 
-It writes `.local/coding-source.json`. `--container` includes a derived Docker
-Desktop endpoint: `127.0.0.1`, `localhost`, and `[::1]` become
-`host.docker.internal`, while the port and API base path are preserved.
-`CODING_CONTAINER_ENDPOINT` may override that derived address for a future
-trusted gateway configuration, but this probe neither uses nor validates the
-override. The probe makes one bounded catalogue request and no inference call.
-It does not start a container. HTTP sources are limited to loopback and
-`host.docker.internal`; remote sources require HTTPS. Credential-bearing URLs,
-queries, fragments, and redirects are refused.
+- The identity holds the provider, the connection type (`cli` or `api`) and the model the
+  connection reported. If none was reported it is `unknown` with a reason; the requested
+  model is named in that reason but never recorded as the model.
+- CLI connections do not report their model and cannot limit output tokens (see
+  [providers](providers.md)), so CLI coding results cannot be compared harness-only.
+- No credential is read or stored by the coding source; CLIs use their own sign-in and
+  API keys come from the provider's environment variable or the OS credential store.
 
-The catalogue confirms only that the configured alias appears in the source's
-current model list. It does not establish an immutable model revision, open
-weight provenance, license, cost, free-tier eligibility, or inference behavior.
-Those fields remain unknown/null in the report. An alias ending `:free` and a
-local proxy do not establish free use. Later benchmark adapters must select a
-configured, present model ID and record the alias plus independently verified
-immutable identity when the source provides one. The comparison must use the
-same recorded model and conditions for both harnesses.
+The earlier `CODING_ENDPOINT` catalogue probe was removed with the built-in models.
 
-When execution is implemented, the trusted worker/gateway will hold the source
-credential, enforce the approved request and token allowance, and issue a
-temporary gateway credential and model specification to each task container.
-The task container must not receive `CODING_API_KEY` or direct host secrets.
-This gateway and its allowance checks are planned, not implemented by the
-catalogue probe.
+When execution is implemented, the trusted worker/gateway will hold the connection,
+enforce the approved request and token allowance, and give each task container only a
+temporary gateway credential and model specification, never the user's key or sign-in.
+This gateway is planned, not implemented.

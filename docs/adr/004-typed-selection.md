@@ -1,6 +1,6 @@
 # ADR 004: Evidence-bound typed candidate selection
 
-Status: accepted for MVP.
+Status: accepted for MVP. Note: the selecting model is now the user's own connected model, not LAYA ([ADR 010](010-user-connected-model.md)). The deterministic validation, pairwise structure and limits below still apply; LAYA mentions are history.
 
 Decision: deterministically validate preferences, enforce constraints and normalize genuine observations. LAYA then selects between eligible harness/model candidates using A/B/equivalent/insufficient comparisons across at most eight eligible candidates. All unordered pairs receive reverse-order checks, yielding at most 28 pairs and 56 total calls. Cycles or contradictory outcomes remain partial/uncertain. The weighted baseline is always inspectable and provides a labeled fallback.
 

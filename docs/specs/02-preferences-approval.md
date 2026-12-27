@@ -2,7 +2,7 @@
 
 ## Contract
 
-Gemma adaptively asks about high-impact ambiguous preferences and extracts reliability, speed, cost, token efficiency, autonomy, human control, privacy, tasks, languages, environment and caps. Each extracted preference carries an answer evidence span and extraction provenance. Model extraction certainty is not recommendation confidence.
+The user's connected model adaptively asks about high-impact ambiguous preferences and extracts reliability, speed, cost, token efficiency, autonomy, human control, privacy, tasks, languages, environment and caps. Each extracted preference carries an answer evidence span and extraction provenance. Model extraction certainty is not recommendation confidence.
 
 The developer can edit every answer, weight and inferred constraint. Weights are finite [0,1] values with sum one; constraints are separate. High-impact inferred constraints require explicit review. Profile confirmation freezes a version but does not approve an experiment.
 

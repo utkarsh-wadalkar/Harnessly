@@ -1,5 +1,7 @@
 # 09: Deliver editable confirmed preference profiles
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): the interview and extraction run on the user's connection, not a hosted interview model. Wording below is historical.
+
 Status: planned
 Dependencies: [05](05-gemma-probe.md)
 Specification: [docs/specs/02-preferences-approval.md](../../../docs/specs/02-preferences-approval.md)
@@ -10,7 +12,7 @@ Implement and validate the contract in the linked specification. Preserve public
 
 ## Acceptance criteria
 
-- [ ] Integrate Gemma adaptive interview and structured extraction with evidence spans and provenance.
+- [ ] Integrate adaptive interview on the user connection and structured extraction with evidence spans and provenance.
 - [ ] Support edits for answers/weights/constraints, finite normalized weights and review of high-impact inferred constraints.
 - [ ] Version confirmed profiles; keep personal answers out of global prompts and logs/exports.
 

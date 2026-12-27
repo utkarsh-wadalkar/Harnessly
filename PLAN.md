@@ -4,11 +4,13 @@
 
 Build a local-first platform whose personalized recommendation flow is:
 
-**Gemma 4 interview + verified Docker benchmark evidence → LAYA decision engine → recommended harness/model combination.**
+**Interview on your own connected model + verified Docker benchmark evidence → recommendation by the same connected model → recommended harness/model combination.**
+
+All model work (interview, coding, recommendation) goes through the one CLI or API connection the user chose; Harnessly ships no model ([ADR 010](docs/adr/010-user-connected-model.md)).
 
 The planning stage will produce the following artifacts before application implementation:
 
-- Updated `prd.md`, preserving its requirements while replacing the optional-LAYA and remote-worker architecture.
+- Updated `prd.md`, preserving its requirements while replacing the original remote-worker architecture.
 - Research findings with primary-source links and explicit **documented / experimentally verified / unverified** status.
 - Domain glossary, state-transition definitions, invariants, architecture diagrams, and risk register.
 - ADRs covering the consequential architectural decisions below.
@@ -26,14 +28,14 @@ The primary submission target is [Best Open-Source AI Project](https://www.mlh.c
 ### Deployment and module design
 
 - **Next.js frontend:** local development first; optional DigitalOcean hosting for public, sanitized results and replay.
-- **FastAPI:** runs locally alongside LAYA for the MVP. Owns profiles, experiment approval, durable job leases, recommendations, access control, and publication.
+- **FastAPI:** runs locally for the MVP. Owns profiles, experiment approval, durable job leases, recommendations, access control, and publication.
 - **PostgreSQL:** authoritative records and job queue. Atomic claims, leases, heartbeats, and fencing tokens replace the proposed Redis queue.
 - **Local worker:** trusted process using Docker Desktop’s WSL2/Linux backend. Polls the API outbound; supports the same protocol for future remote workers.
-- **Model gateway:** holds hosted coding-model credentials and enforces request/token allowances. Task containers receive only short-lived, attempt-scoped gateway credentials.
+- **Model gateway:** forwards to the user's connection and enforces request/token allowances. Task containers receive only short-lived, attempt-scoped gateway credentials; the user's keys never enter them.
 - **Artifact storage:** local persistent storage initially, behind an interface also implemented for S3-compatible storage.
-- **LAYA:** separate CPU inference container, inaccessible to benchmark containers and publicly hosted frontend code.
+- **Connection:** the user's chosen CLI/API provider (`packages/providers`, `packages/connection`), inaccessible to benchmark containers and publicly hosted frontend code.
 
-Deep modules expose small workflow interfaces for interviews, experiments, execution, recommendations, and publication. PostgreSQL, hosted inference, harnesses, Docker, and storage sit behind replaceable adapters. Pure domain logic has no Docker, HTTP, or database imports.
+Deep modules expose small workflow interfaces for interviews, experiments, execution, recommendations, and publication. PostgreSQL, model connections, harnesses, Docker, and storage sit behind replaceable adapters. Pure domain logic has no Docker, HTTP, or database imports.
 
 ### Planned repository shape
 
@@ -57,8 +59,6 @@ benchmarks/
   grader/
   reference_fixes/
 prototypes/
-  gemma/
-  laya/
   harnesses/
   isolation/
 tests/
@@ -93,7 +93,7 @@ Hidden graders remain inaccessible during agent execution. Open-source reproduct
 | Experiment | Collection of planned runs; queued → running → completed, partially completed, failed, or cancelled. |
 | Run | Logical candidate/task/trial pairing. |
 | Attempt | One concrete execution; queued → leased → preparing → executing → grading → terminal outcome. Retries have distinct IDs. |
-| Recommendation | Versioned decision over an evidence snapshot; LAYA result or explicitly labeled deterministic fallback. |
+| Recommendation | Versioned decision over an evidence snapshot; connected-model result or explicitly labeled deterministic fallback. |
 | Published cohort | Maintainer-verified global comparison under comparable conditions. |
 
 Execution outcomes distinguish completion, timeout, cancellation, resource exhaustion, infrastructure error, harness error, and model/provider error. Grading independently records pass, fail, invalid patch, or unavailable.
@@ -102,7 +102,7 @@ Core invariants:
 
 - Dispatch binds the exact approved plan and confirmed profile version.
 - Measurements are immutable; preference changes create new recommendations.
-- Constraints are enforced before LAYA and checked again against its output.
+- Constraints are enforced before the model decision and checked again against its output.
 - Unknown evidence stays unknown.
 - Personal experiments cannot be converted silently into global leaderboard evidence.
 - Every displayed measurement and recommendation component has provenance.
@@ -115,43 +115,24 @@ Record decisions for:
 
 1. Local Windows/WSL2 execution and curated-fixture scope.
 2. PostgreSQL leases and outbound worker protocol.
-3. Central LAYA selection with deterministic integrity checks and labeled fallback.
-4. CPU-only private LAYA deployment and pinned checkpoints.
+3. Selection by the user's connected model with deterministic integrity checks and labeled fallback (ADR 004, ADR 010).
+4. All model work through the user's own connection; no shipped model (ADR 009, ADR 010).
 5. Immutable experiment/evidence manifests and independent grading.
 6. Separate public and personalized evidence.
-7. Hosted inference behind provider adapters and a budget-enforcing gateway.
+7. Inference behind provider adapters and a budget-enforcing gateway.
 8. Apache-2.0 for original project code, subject to ownership and dependency review.
 
 ## 3. Decision engine, execution, and contracts
 
-### Gemma interview
+### Interview
 
-Use hosted **Gemma 4 through Google AI Studio/Gemini API**, initially testing `gemma-4-26b-a4b-it`. Google documents hosted access; endpoint availability, extraction behavior, and limits remain prototype gates. [Official integration](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api)
-
-Gemma must adapt follow-up questions to earlier answers, identify conflicts, and produce schema-validated preferences with message/evidence references. All inferred constraints require confirmation. Store final responses and extraction provenance; keep preferences out of benchmark prompts.
-
-### Local LAYA
-
-Build from a pinned official repository revision with CPU-only PyTorch and run official `laya-serve`.
-
-Specify:
-
-- Host mapping `127.0.0.1:8001:8000`; FastAPI uses the private Compose hostname.
-- `LAYA_DEVICE=cpu`, `LAYA_PRELOAD=1`, `LAYA_MODELS=typed-decisions`.
-- `LAYA_DEFAULT_MODEL=typed-decisions`, `LAYA_MAX_LOADED=1`, `LAYA_AUTO_TASK=0`.
-- Explicit `model: "typed-decisions"` in requests to `/v1/systemone`.
-- Named Hugging Face cache volume; recorded checkpoint revision and hashes.
-- Initial limits: two CPUs, 4 GiB memory, two inference threads, one admitted request. Preflight verifies capacity before starting.
-- `/health` liveness plus an authenticated typed-request readiness probe.
-- Bounded HTTP timeout, schema validation, overload handling, and clear unavailable status.
-
-These controls are supported by the [official Compose configuration](https://github.com/NandhaKishorM/laya/blob/main/compose.http.yaml) and [HTTP server source](https://github.com/NandhaKishorM/laya/blob/main/laya/serve.py). Runtime compatibility and resource sufficiency must still be measured.
+The interview runs on the user's chosen connection ([ADR 010](docs/adr/010-user-connected-model.md)): at most four requests (two turns, one extraction and at most one extraction retry), counted per interview, producing a schema-validated `ProfileDraft` whose evidence quotes are exact substrings of the user's answers. All inferred constraints require confirmation. Store final responses and extraction provenance; keep preferences out of benchmark prompts. Live behavior of each CLI remains unverified.
 
 ### Preference-aware selection
 
 HarnessArena preprocesses confirmed preferences and verified evidence, enforcing constraints and applying versioned normalization. The original weighted sum becomes an **audited baseline**, rather than the primary selection algorithm.
 
-Start with at most eight eligible candidates and orchestrate pairwise LAYA choices:
+Start with at most eight eligible candidates and orchestrate pairwise choices made by the user's connected model:
 
 - Finite outcomes: candidate A, candidate B, equivalent fit, or insufficient evidence.
 - Each request includes both candidates’ measured outcomes, coverage, confirmed priorities, and relevant verified capabilities.
@@ -162,13 +143,13 @@ Start with at most eight eligible candidates and orchestrate pairwise LAYA choic
 
 Model probabilities, calibration quality, benchmark dispersion, and evidence coverage remain separate. Uncalibrated probabilities are never presented as the probability that a recommendation is correct.
 
-When LAYA is unavailable, fails validation, or cannot reliably distinguish candidates, return the **explicitly labeled deterministic fallback** selected by the user. If its positively weighted criteria lack evidence, return insufficient evidence instead of imputing values.
+When the connection is unavailable, its output fails validation, or it cannot reliably distinguish candidates, return the **explicitly labeled deterministic fallback** selected by the user. If its positively weighted criteria lack evidence, return insufficient evidence instead of imputing values.
 
 ### Reproducible execution
 
 OpenCode and Aider are the initial adapter candidates. Both document OpenAI-compatible endpoints, but exact shared-model compatibility requires live validation. [OpenCode](https://docs.opencode.ai/docs/providers/), [Aider](https://aider.chat/docs/llms/openai-compat.html)
 
-Probe one hosted open-weight coding checkpoint, initially Qwen3-Coder-30B-A3B-Instruct, through the same provider endpoint for both harnesses. Record immutable model revision where available; disclose mutable provider aliases and restrict comparability accordingly.
+Both harnesses use the same user-connected provider and model; a comparison is refused unless provider and model are identical and known. Record the model as reported by the connection, and mark it unknown (with a reason) when it is not reported; the requested model is never recorded in its place. The CLIs do not report their model, so CLI results are unknown and cannot be compared harness-only.
 
 Every attempt pins task snapshot, base commit, harness version, adapter version, model/provider, image digest, grader version, sampling controls, and effective limits. Unsupported controls are recorded rather than silently claimed.
 
@@ -176,7 +157,7 @@ Default to one benchmark container at a time. Containers use non-root execution,
 
 A fresh grader container applies the validated patch to a clean snapshot, then executes hidden tests without inference access. Timeout, cancellation, cleanup, bounded logs, and partial artifacts are required behavior.
 
-Live free-tier calls are allowed only after eligibility and quotas are verified. Otherwise dispatch fails closed. Request/token caps apply regardless of tier; monetary cost remains unknown unless verifiable.
+Request caps apply to every connection. Output token caps apply to API connections only: the supported CLIs have no output token limit, which is recorded rather than claimed. Monetary cost remains unknown unless verifiable. Dispatch fails closed when the connection is unavailable or not signed in.
 
 ### Versioned interfaces
 
@@ -200,16 +181,16 @@ Recommendations return engine/version, profile/evidence versions, primary candid
 | Risk | Minimal validation and response |
 |---|---|
 | Docker Desktop/WSL2 unavailable | Preflight checks Linux backend and effective limits. Current inspection did not find Docker CLI and could not read WSL status; no execution validation is claimed. |
-| LAYA unreliable for candidate selection | Evaluate the selected checkpoint on 120 labeled cases: 40 development, 40 calibration, 40 held-out. Include tradeoffs, negation, ties, missing data, order swaps, and cycles. |
-| Unsupported LAYA confidence | Select thresholds using calibration data; require ≥90% accuracy among accepted held-out decisions, ≥50% coverage, and ≥95% swap consistency. Report sample size and uncertainty; failed gates activate labeled fallback. |
-| Hosted Gemma extraction failures | Script adaptive interviews, contradictory answers, malformed responses, and injection cases; require schema validity and evidence fidelity. |
+| Connected model unreliable for candidate selection | Evaluate the decision prompt on 120 labeled cases: 40 development, 40 calibration, 40 held-out. Include tradeoffs, negation, ties, missing data, order swaps, and cycles. |
+| Unsupported decision confidence | Select thresholds using calibration data; require ≥90% accuracy among accepted held-out decisions, ≥50% coverage, and ≥95% swap consistency. Report sample size and uncertainty; failed gates activate labeled fallback. |
+| Interview extraction failures | Script adaptive interviews, contradictory answers, malformed responses, and injection cases; require schema validity and evidence fidelity. |
 | Harness incompatibility | One fixture, identical coding model/provider, pinned adapters, independent grading, trace capture, and actual usage reports. |
 | Isolation controls ineffective on Desktop | Test egress denial, privilege restrictions, bounded disk/logs, timeout, memory/PID limits, grader separation, and cleanup. Block live runs on failed controls. |
 | Misleading statistical claims | Three trials per pairing minimum; expose raw outcomes and dispersion. Keep infrastructure errors separate and disclose small samples. |
 | Free-tier or licensing assumptions fail | Verify terms and quotas before calls; review original-code ownership, dependencies, model weights, and notices before release. |
-| Local PC offline during judging | Local live demo plus public sanitized replay and recording. No publicly exposed LAYA or required hosted API tunnel. |
+| Local PC offline during judging | Local live demo plus public sanitized replay and recording. No public model endpoint or required API tunnel. |
 
-These thresholds are engineering release gates, not claims of statistical significance. LAYA validation is mandatory before its ranking logic becomes an accepted product capability.
+These thresholds are engineering release gates, not claims of statistical significance. Decision validation is mandatory before its ranking logic becomes an accepted product capability.
 
 ## 5. Approved roadmap and completion rules
 
@@ -217,9 +198,9 @@ These thresholds are engineering release gates, not claims of statistical signif
 |---|---|---|---|
 | 01 Planning package | P0 | — | PRD, ADRs, contracts, specs, instructions, risks, and tickets agree. |
 | 02 Docker preflight | P0 | 01 | Backend/limits reported; unsafe or unavailable execution rejected. |
-| 03 CPU LAYA server | P0 | 02 | Typed calls, private binding, cache reuse, health, and failure tests pass. |
-| 04 LAYA feasibility | P0 | 03 | Held-out evaluation and baseline comparison produce a reproducible report. |
-| 05 Gemma feasibility | P0 | 01 | Adaptive interview and evidence-backed extraction pass live probes. |
+| 03 Connection decision probe | P0 | 02 | Typed pairwise decisions through a connection, strict validation and failure tests pass (fake CLI/HTTP). |
+| 04 Decision feasibility | P0 | 03 | Held-out evaluation and baseline comparison produce a reproducible report. |
+| 05 Interview feasibility | P0 | 01 | Adaptive interview and evidence-backed extraction pass live probes. |
 | 06 Safe fixture execution | P0 | 02 | Fake agents grade correctly; isolation and cleanup checks pass. |
 | 07 OpenCode probe | P0 | 06 | Pinned live fixture produces patch, trace, usage, and grade. |
 | 08 Matched Aider probe | P0 | 07 | Shared conditions verified; capability differences documented. |
@@ -228,7 +209,7 @@ These thresholds are engineering release gates, not claims of statistical signif
 | 11 Leased execution | P0 | 10 | Claim, heartbeat, fencing, and offline-worker behavior pass. |
 | 12 Recovery/cancellation | P0 | 11 | Execution stops safely; bounded infrastructure retries retain evidence. |
 | 13 Comparison viewer | P0 | 08, 12 | Live comparisons show provenance, grades, traces, and redaction. |
-| 14 Recommendations | P0 | 04, 13 | Central LAYA selection, evidence, reranking, and labeled fallback work. |
+| 14 Recommendations | P0 | 04, 13 | Connected-model selection, evidence, reranking, and labeled fallback work. |
 | 15 Public publication | P0 | 13 | Only verified, redacted global cohorts enter the leaderboard. |
 | 16 Curated pack | P0 | 06 | Ten tasks span TypeScript/Python and four task families; reference fixes verified. |
 | 17 Repeated reports | P0 | 13, 16 | Three trials per pairing, comparable cohorts, and dispersion published. |

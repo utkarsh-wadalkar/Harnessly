@@ -1,6 +1,6 @@
 # ADR 003: Fixed inference roles and provider gates
 
-Status: accepted configuration targets; live feasibility pending.
+Status: Replaced by [ADR-010](010-user-connected-model.md). The text below is kept as history; the hosted Gemma, hosted Qwen and local LAYA roles no longer exist.
 
 Decision: hosted Google AI Studio `gemma-4-26b-a4b-it` interviews developers. OpenCode and Aider compare the same hosted `Qwen3-Coder-30B-A3B-Instruct` endpoint. Official `laya-serve` provides only typed decisions on loopback port 8001, CPU-only with model caching and caps of 2 CPU/4 GiB.
 

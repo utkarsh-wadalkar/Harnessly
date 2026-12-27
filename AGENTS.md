@@ -11,12 +11,12 @@ Use [GLOSSARY.md](GLOSSARY.md) for domain terms. Before changing behavior, read 
 
 ## Invariants
 
-- Recommendations specify both harness and model. LAYA consumes confirmed preferences and actual measurements; deterministic preprocessing enforces constraints. Label baseline/fallback decisions with their cause and keep uncalibrated probabilities separate from reliability claims.
+- Recommendations specify both harness and model. The user's connected model consumes confirmed preferences and actual measurements; deterministic preprocessing enforces constraints. Label baseline/fallback decisions with their cause and keep uncalibrated probabilities separate from reliability claims.
 - Unknown metrics stay null with a missing reason. Every measured value references evidence. Preference changes create recommendations, leaving benchmark evidence immutable.
 - Keep personal and verified global cohorts separate. Public artifacts require redaction and explicit maintainer publication.
 - Bind dispatch to an approved immutable plan and enforce request/token/resource allowances. Worker writes require current lease fencing tokens.
-- Curated task containers run separately from LAYA/grader/control modules, without host secrets, privileged access or Docker sockets. The trusted worker alone controls Docker.
-- Live inference requires credentials and verified allowance/eligibility. Provider tokens remain in ignored local configuration; reports contain presence flags and safe error codes only.
+- Curated task containers run separately from the model connection, grader and control modules, without host secrets, privileged access or Docker sockets. The trusted worker alone controls Docker.
+- All model work uses the user's own connected model ([ADR 010](docs/adr/010-user-connected-model.md)); no model is shipped. Live inference needs a signed-in CLI or a key held by the user (environment variable or OS credential store, never a config file or log); reports contain presence flags and safe error codes only.
 
 ## Ownership and tools
 

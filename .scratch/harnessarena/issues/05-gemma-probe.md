@@ -1,5 +1,7 @@
 # 05: Verify hosted Gemma interview feasibility
 
+> Superseded by [ADR 010](../../../docs/adr/010-user-connected-model.md) (user-connected model): no hosted interview model is probed; the interview runs on the user's connection (`packages/interview`), checked with `python -m scripts.provider test`. Wording below is historical.
+
 Status: planned
 Dependencies: [01](01-planning.md)
 Specification: [docs/specs/01-preflight.md](../../../docs/specs/01-preflight.md)

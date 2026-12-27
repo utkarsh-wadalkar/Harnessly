@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary
 
-HarnessArena is an open-source platform that recommends AI coding-agent harness/model combinations using **both reproducible coding-task benchmarks and developer-specific preferences**. Gemma 4 structures confirmed developer preferences; isolated local Docker benchmarks supply measured evidence; the CPU-only LAYA typed-decision engine consumes both sources and makes preference-aware selections. HarnessArena validates constraints and normalizes measurements before LAYA, orchestrates comparisons, and attaches evidence-backed explanations. An explicitly labeled deterministic fallback remains available. A separate verified public leaderboard and experiment/replay dashboard make the evidence inspectable.
+HarnessArena is an open-source platform that recommends AI coding-agent harness/model combinations using **both reproducible coding-task benchmarks and developer-specific preferences**. All model work goes through the **user's own connected model** (a CLI or API provider the user chose; see ADR 010): it interviews the developer to structure confirmed preferences, and it makes preference-aware selections from measured evidence. Isolated local Docker benchmarks supply the measurements. HarnessArena validates constraints and normalizes measurements first, orchestrates comparisons, and attaches evidence-backed explanations. An explicitly labeled deterministic fallback remains available. A separate verified public leaderboard and experiment/replay dashboard make the evidence inspectable.
 
 **One-liner:** Don't just benchmark AI coding agents. Discover the one that works best for you.
 
@@ -28,12 +28,12 @@ Existing agent leaderboards optimize aggregate benchmark performance. Developers
 ## 3. Goals, Non-Goals, and Success Criteria
 
 ### Goals (MVP)
-- Gemma 4 preference-chat interview, with explicit confirmation/editing of the structured profile.
+- Preference-chat interview on the user's connected model, with explicit confirmation/editing of the structured profile.
 - Two supported harness adapters and one shared open-weight coding model for initial fair comparison.
 - 10–20 curated software engineering tasks with fixed initial repository revisions and machine-checkable grading.
 - Docker-based isolated runs, robust timeout/resource limits, and audit-friendly metrics/artifacts.
 - Global leaderboard plus developer-specific recommendations and trace inspection.
-- LAYA as the central personalized typed-decision engine with a measured evaluation gate and an explicitly labeled deterministic fallback; it never creates benchmark measurements.
+- Recommendation by the user's connected model as a personalized typed-decision step, with an explicitly labeled deterministic fallback; it never creates benchmark measurements.
 - Public GitHub repository, runnable demo, integration tests, documentation, and a compatible open-source license.
 
 ### Non-goals (MVP)
@@ -50,36 +50,36 @@ Existing agent leaderboards optimize aggregate benchmark performance. Developers
 ## 4. Product Flow
 
 1. **Discover:** Developer visits public leaderboard or chooses “Find my harness.”
-2. **Interview:** Gemma 4 asks adaptive questions on goals, dominant tasks, correctness vs speed vs cost, autonomy, approvals, privacy, budget, environment and languages.
+2. **Interview:** the user's connected model asks adaptive questions on goals, dominant tasks, correctness vs speed vs cost, autonomy, approvals, privacy, budget, environment and languages.
 3. **Confirm profile:** Extract structured preferences with evidence spans and confidence; user reviews/edit weights, constraints, and permitted benchmark spend. The user must explicitly approve the resulting evaluation plan.
 4. **Plan:** Select a fixed global benchmark subset and optional task-matched personal benchmark subset. Estimate time/usage based on configured caps, not invented API pricing.
 5. **Execute:** Enqueue controlled tasks. Runner starts clean isolated containers, checks out pinned code, invokes the harness adapter with a fixed model, records execution logs and traces, applies time/resource/token budgets, collects code patch.
 6. **Grade:** Apply deterministic tests and patch validity checks, independent from the agent under test; report task solved, build/test results, elapsed time, provider usage/cost when verifiable, tool call counts, approval events, and policy violations.
-7. **Decide:** Hard-filter candidate harness/model combinations breaking confirmed must-have constraints; normalize verified measurements. LAYA consumes these measurements and preferences to choose between eligible combinations. HarnessArena orchestrates pairwise decisions, validates consistency, and reports uncertainty or a clearly labeled deterministic fallback when necessary.
+7. **Decide:** Hard-filter candidate harness/model combinations breaking confirmed must-have constraints; normalize verified measurements. The connected model consumes these measurements and preferences to choose between eligible combinations. HarnessArena orchestrates pairwise decisions, validates consistency, and reports uncertainty or a clearly labeled deterministic fallback when necessary.
 8. **Explain:** Show personalized top pick, runner-up, reason/tradeoffs, sample size, confidence/coverage, and replay trace. Allow preference adjustments and reranking without rerunning when metric coverage is adequate.
 
 ## 5. Requirements
 
-### 5.1 Gemma 4 preference interview (P0)
-- Gemma 4 open-weight model is a first-class hosted integration through Google AI Studio/Gemini API, initially `gemma-4-26b-a4b-it`. A dedicated provider adapter permits additional endpoints later; OpenAI compatibility is not presumed for the native Google API. Model ID and provider provenance are recorded. No local GPU is required.
+### 5.1 Preference interview on the user's connected model (P0)
+- The model is whatever the user connected: a CLI provider (`claude_code`, `codex`, `opencode`) or an API provider (`anthropic`, `openai`, `openai_compatible`). Harnessly ships and hosts no model. Provider, connection type and model identifier are recorded; when a connection does not report its model, it is recorded as unknown with a reason. The interview uses at most three requests.
 - Interview uses structured extraction and adaptive follow-up only for ambiguous/high-impact preferences.
 - Developer preferences: reliability, speed, monetary cost, token efficiency, autonomy, human review/control, privacy/local-first, language/framework/task distribution, hardware/OS, budget and maximum acceptable time.
 - Store numeric weights in [0,1] summing to 1 for soft criteria; store hard constraints separately. User can override all weights and edit answers.
 - No preference data leaks into public benchmark prompts or GitHub repositories. Prompt injection in imported code must not change benchmark configuration.
 - Display model source and version; confirm license compliance of any model endpoints used.
 
-### 5.2 Decision system / LAYA (P0)
-- LAYA is a typed-decision model for finite-choice classification, scoring, and yes/no judgments, not a generative chatbot or direct measurement source.
+### 5.2 Decision system on the user's connected model (P0)
+- The decision is a typed finite-choice judgment returned by the user's connected model and strictly validated; it is not a direct measurement source.
 - Primary application: choose and rank eligible harness/model combinations using BOTH confirmed preferences and real benchmark evidence; return a primary choice, alternatives, typed tradeoff decisions, confidence information, and supporting evidence.
-- Deterministic preprocessing enforces constraints, benchmark integrity, and versioned metric normalization. HarnessArena orchestrates pairwise finite choices (A, B, equivalent fit, insufficient evidence) and checks reversed-order consistency and cycles. Explanations reference measured facts and typed reason labels. LAYA probabilities remain distinct from calibrated recommendation confidence and benchmark uncertainty.
-- Provide an audited no-LAYA weighted baseline and a feature flag. Unavailable, unreliable, or uncertain LAYA results produce an **explicitly labeled deterministic fallback**, retaining the failure/uncertainty reason. Missing positively weighted evidence produces insufficient evidence rather than an invented recommendation.
-- Validate `laya-typed-decisions` on 120 manually labeled cases split into 40 development, 40 calibration, and 40 held-out cases. Include preferences plus benchmark facts, negation, missing data, ties, candidate-order swaps, and cycles. Release gates: at least 90% accuracy among accepted held-out decisions, 50% coverage, and 95% order-swap consistency. Report counts and uncertainty; these are engineering gates, not significance claims.
-- Run the official `laya-serve` HTTP server in a separate Docker Desktop CPU container; expose only `127.0.0.1:8001`, use `/v1/systemone`, preload only `typed-decisions`, persist its pinned model cache, and enforce resource/HTTP limits and health checks. Benchmark containers cannot reach LAYA.
+- Deterministic preprocessing enforces constraints, benchmark integrity, and versioned metric normalization. HarnessArena orchestrates pairwise finite choices (A, B, equivalent fit, insufficient evidence) and checks reversed-order consistency and cycles. Explanations reference measured facts and typed reason labels. Model-stated probabilities are uncalibrated and remain distinct from calibrated recommendation confidence and benchmark uncertainty.
+- Provide an audited weighted baseline. Unavailable, unreliable, or uncertain model results produce an **explicitly labeled deterministic fallback**, retaining the failure/uncertainty reason. Missing positively weighted evidence produces insufficient evidence rather than an invented recommendation.
+- Validate the decision step on 120 manually labeled cases split into 40 development, 40 calibration, and 40 held-out cases, per connected model. Include preferences plus benchmark facts, negation, missing data, ties, candidate-order swaps, and cycles. Release gates: at least 90% accuracy among accepted held-out decisions, 50% coverage, and 95% order-swap consistency. Report counts and uncertainty; these are engineering gates, not significance claims.
+- The connection runs outside task containers; benchmark containers cannot reach it, and the user's keys are never written to logs, artifacts or task containers. Request limits are enforced; output token limits are enforced on API connections, and CLI connections, which cannot limit output tokens, are labeled as such.
 - Cite the source of each rank component: benchmark metric, user preference, or inferred classification.
 
 ### 5.3 Harness adapters & benchmark execution (P0)
 - Define an original adapter contract: `prepare(config)`, `execute(task, model, budgets)`, `collect_artifacts()`, `terminate()`; must report installed harness commit/version and model/provider details.
-- Initial adapter candidates are OpenCode and Aider, tested against the same hosted open-weight coding checkpoint (initial candidate: Qwen3-Coder-30B-A3B-Instruct), provider endpoint, task, and effective budgets. Final support requires live feasibility evidence; tool differences and unsupported controls are disclosed.
+- Initial adapter candidates are OpenCode and Aider, tested with the same connected provider and model, task, and effective budgets. A harness comparison is refused unless provider and model are identical and known. Final support requires live feasibility evidence; tool differences and unsupported controls are disclosed.
 - Fix task fixture version, base commit, hidden grader, model version, sampling parameters where supported, prompt policy, max attempts, wall time, memory/CPU, network policy, and token budgets.
 - Execute only maintainer-curated fixtures on the owner's Windows 11 PC using Docker Desktop's WSL2/Linux backend. Isolate repository code: no task-container Docker socket, host secrets, or privileged mode; drop capabilities, use non-root UID, bound disk/CPU/memory/PIDs, default-deny egress except an attempt-scoped model gateway, and clean up every run. Arbitrary repository submissions require a later stronger isolation design.
 - Worker handles timeout, cancellation, partial logs, retries only for infrastructure errors, and crash recovery. A retry has a distinct attempt ID.
@@ -111,9 +111,9 @@ For harness `h`, user `u`, and criterion `k`:
 
 `baseline_fit(h,u) = Σ_k weight(u,k) × normalized_metric(h,k)`
 
-The formula is the audited baseline/fallback, not the primary selection algorithm. LAYA selects among eligible **harness/model combinations** using confirmed preferences and verified normalized evidence. Only compute the baseline after enforcing hard constraints. Define score direction (`lower is better` for latency/cost; `higher is better` for solved tasks/control adherence), versioned reference ranges, missing-value policy, and task-family relevance. Metrics with no valid evidence are **unknown**, not zero or median. Require coverage of every positively weighted criterion; do not silently redistribute missing weights. Preference changes create a new recommendation without mutating benchmark results.
+The formula is the audited baseline/fallback, not the primary selection algorithm. The connected model selects among eligible **harness/model combinations** using confirmed preferences and verified normalized evidence. Only compute the baseline after enforcing hard constraints. Define score direction (`lower is better` for latency/cost; `higher is better` for solved tasks/control adherence), versioned reference ranges, missing-value policy, and task-family relevance. Metrics with no valid evidence are **unknown**, not zero or median. Require coverage of every positively weighted criterion; do not silently redistribute missing weights. Preference changes create a new recommendation without mutating benchmark results.
 
-**Critical policy:** LAYA cannot override an explicit hard constraint or a measured failing test. If the preferred harness is more expensive or slower, surface that tradeoff visibly.
+**Critical policy:** The connected model cannot override an explicit hard constraint or a measured failing test. If the preferred harness is more expensive or slower, surface that tradeoff visibly.
 
 ## 7. Data Model (proposed)
 
@@ -133,13 +133,13 @@ The formula is the audited baseline/fallback, not the primary selection algorith
 
 ### Components
 - **Web:** Next.js + TypeScript + Tailwind + accessible component library + Recharts.
-- **API:** Local FastAPI + Pydantic v2 + PostgreSQL + Alembic, alongside local LAYA.
+- **API:** Local FastAPI + Pydantic v2 + PostgreSQL + Alembic.
 - **Queue:** PostgreSQL durable job leases, outbound API polling, heartbeats, fencing tokens, and idempotent completion; no Redis requirement.
-- **Inference:** Hosted Gemma 4 via Google AI Studio; CPU-only official LAYA HTTP server in a private Docker container. Provider credentials remain outside task containers.
+- **Inference:** the user's own connected CLI or API provider; no model is shipped. Provider credentials stay with the user and outside task containers.
 - **Runner:** Trusted local Python worker controlling Docker Desktop on Windows 11/WSL2. Future remote workers implement the same outbound HTTP protocol; no remote worker or GPU is required for MVP.
 - **Storage:** Persistent local artifact adapter first, with an S3-compatible adapter seam for later hosting.
 - **Observability:** OpenTelemetry, structured logging, basic metrics and health endpoints.
-- **Deployment:** Local frontend/API/database/worker/LAYA first; optional DigitalOcean hosting for sanitized public replay and frontend. Judges see a local live demo plus public results/recording. LAYA is never public. No paid cloud infrastructure or API tunnel is required.
+- **Deployment:** Local frontend/API/database/worker first; optional DigitalOcean hosting for sanitized public replay and frontend. Judges see a local live demo plus public results/recording. The model connection is never public. No paid cloud infrastructure or API tunnel is required.
 - **Contracts:** Versioned `/api/v1` OpenAPI and JSON Schema, generated from Pydantic; approval binds an immutable plan hash. Worker claim/heartbeat/progress/artifact/completion contracts reject stale fencing tokens. Task containers never access the database.
 - **Spend:** Verified free-tier inference is allowed under request/token quotas; unverified eligibility fails closed. Paid calls require explicitly configured caps and approval. Monetary metrics remain unknown without verifiable evidence.
 
@@ -166,20 +166,20 @@ Implement documented OpenAPI contracts and version schemas; validate incoming da
 
 ### Phase 0 — Architecture and feasibility (P0)
 - Publish local specifications, eight ADRs, glossary, contracts, risk register, engineering instructions, and 18 dependency-linked tickets before application implementation.
-- Verify hosted Gemma 4, CPU-only `laya-serve` with `typed-decisions`, license compatibility, WSL2/Desktop controls, and two cross-compatible harness adapters. Keep documented capabilities separate from experimentally verified results.
+- Verify each supported CLI/API connection, license compatibility, WSL2/Desktop controls, and two cross-compatible harness adapters. Keep documented capabilities separate from experimentally verified results.
 - Run two isolated coding agents against one known fixture; validate trace capture and grading. Document resource estimates.
 
 ### Phase 1 — Domain, API and UI skeleton (P0)
 - Models/schemas and ADRs; app shell; visibly synthetic mock leaderboard; interview API with fake implementation behind an adapter.
 
 ### Phase 2 — Interview and profile (P0)
-- Gemma interview, structured extraction, editing and confirmation, versioning, fixtures and prompt-injection tests.
+- Interview on the connected model, structured extraction, editing and confirmation, versioning, fixtures and prompt-injection tests.
 
 ### Phase 3 — Runner and grading (P0)
 - Docker isolation; harness adapters; task manifest; queue; 10–20 tasks; retries/cancellations and safety tests.
 
-### Phase 4 — Scoring, LAYA and results (P0)
-- Central LAYA pairwise decision orchestration over developer and benchmark intelligence; deterministic integrity preprocessing and labeled baseline fallback; relevance-weighted suite selection; separate leaderboard and trace viewer.
+### Phase 4 — Scoring, recommendation and results (P0)
+- Pairwise decision orchestration on the connected model over developer and benchmark intelligence; deterministic integrity preprocessing and labeled baseline fallback; relevance-weighted suite selection; separate leaderboard and trace viewer.
 
 ### Phase 5 — Release and evaluation (P0)
 - Three repeated trials per pairing; benchmark methodology and confidence treatment; reproducible release; Apache-2.0 ownership/dependency review; GitHub Actions CI and public replay/local live demo.
@@ -187,7 +187,7 @@ Implement documented OpenAPI contracts and version schemas; validate incoming da
 
 ## 11. Required Automated Tests
 
-- Unit: preference extraction schema, weights, ranking formulas, hard constraints, missing metrics, monotonicity, LAYA fallback.
+- Unit: preference extraction schema, weights, ranking formulas, hard constraints, missing metrics, monotonicity, model-decision fallback.
 - Integration: API + DB migrations; queue idempotency; manifest validation; artifact storage; model endpoint mocks.
 - Runner: container timeouts, CPU/memory/disk limits, network denial, no host credential exposure, grader independence, cleanup.
 - E2E: new developer → interview → profile confirmation → experiment → reproducible results → personalized recommendation.
@@ -199,26 +199,25 @@ Implement documented OpenAPI contracts and version schemas; validate incoming da
 - Document original vs adapted code and maintain third-party license notices.
 - Publish public GitHub repository with LICENSE, README, CONTRIBUTING, architecture docs, example profiles, fixture pack, reproducible experiment instructions, benchmark limitations, architecture decision records, issues for new contributors, and CI badges.
 - If shipping agent skills, follow Agent Skill Open Standard with valid `SKILL.md` frontmatter and tests.
-- Make open-weight AI important to behavior, not a decorative component: Gemma handles meaningful interview and structured preference inference; LAYA adds measured classification where beneficial.
+- Make the user's own model important to behavior, not a decorative component: it handles the interview and structured preference inference and adds typed judgments where beneficial.
 
 ## 13. Open Questions (resolve through spikes/ADRs, not blockers to scaffolding)
 
-1. Which two harnesses reliably support the **same exact open-weight coding model** and prompt/tool budgets?
-2. Which hosted Gemma 4 provider/instance meets demo budgets and terms?
-3. Which subset of LAYA typed-decision tasks beats simple rules on a held-out labelled dataset?
+1. Which two harnesses reliably support the **same connected provider and model** and prompt/tool budgets?
+2. Which CLI/API connections report their model identifier reliably enough for comparisons?
+3. Does the connected-model decision beat simple rules on a held-out labelled dataset?
 4. Do all required controls work on Docker Desktop/WSL2 for curated fixtures? Arbitrary public code is out of MVP scope.
-5. Do organizers permit a live API-hosted open-weight model, or require weights downloadable from the repo? Document proof of model use.
+5. Do organizers accept a user-connected model, or require model weights downloadable from the repo? Document proof of model use.
 6. What baseline benchmarks and hardware are achievable within available funding?
 
 ## 15. Challenge submission and implementation status
 
-Primary target: [Best Open-Source AI Project](https://www.mlh.com/events/hacktoberfest-hack-day-pune-x-fair/challenges/01a0d987-0c41-12ea-13ac-5b85755dc2f3). The supplied Pune URL displays Mumbai x FAIR; preserve the organizer's URL and document that discrepancy. The page lists October 11, 2026, 5:00 PM IST as the deadline and requires public GitHub publication, an open-source license, and meaningful open-source/open-weight AI use. The [Gemma challenge](https://www.mlh.com/events/hacktoberfest-hack-day-pune-x-fair/challenges/01a03b87-be22-9180-5e2d-b3beeb66666d) explicitly permits Gemini API use.
+Primary target: [Best Open-Source AI Project](https://www.mlh.com/events/hacktoberfest-hack-day-pune-x-fair/challenges/01a0d987-0c41-12ea-13ac-5b85755dc2f3). The supplied Pune URL displays Mumbai x FAIR; preserve the organizer's URL and document that discrepancy. The page lists October 11, 2026, 5:00 PM IST as the deadline and requires public GitHub publication, an open-source license, and meaningful open-source/open-weight AI use.
 
-Documentation and contract completion do not imply live integration completion. Live Gemma, LAYA, harness, and isolation checks need actual endpoint/host evidence. Record unmeasured values as unmeasured and preserve original source/result hashes.
+Documentation and contract completion do not imply live integration completion. Live CLI/API connection, harness, and isolation checks need actual endpoint/host evidence. Record unmeasured values as unmeasured and preserve original source/result hashes.
 
 ## 14. References
 
-- Gemma 4 official model card: https://ai.google.dev/gemma/docs/core/model_card_4
-- LAYA typed decision engine: https://github.com/NandhaKishorM/laya
 - SWE-bench: https://github.com/SWE-bench/SWE-bench
 - Foundation ideas: https://github.com/unknown77master/codex-router and https://github.com/unknown77master/open-agent-view
+- [ADR 010: all model work uses the user's connected model](docs/adr/010-user-connected-model.md)
