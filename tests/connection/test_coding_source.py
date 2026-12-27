@@ -9,9 +9,10 @@ def test_coding_source_uses_chosen_connection_and_records_model(make_connection)
     assert (req.model, req.system, req.max_tokens) == ("requested", "be brief", 99)
 
 
-def test_unreported_model_falls_back_to_requested_then_unknown(make_connection):
+def test_unreported_model_is_unknown_even_when_one_was_requested(make_connection):
     conn, _ = make_connection(["x"], reported_model=None, model="requested")
-    assert CodingSource(conn).generate("p").model.identifier == "requested"
+    model = CodingSource(conn).generate("p").model
+    assert model.identifier == "unknown" and "requested: requested" in model.model_unknown_reason
     conn, _ = make_connection(["x"], reported_model=None)
     model = CodingSource(conn).generate("p").model
     assert model.identifier == "unknown" and model.model_unknown_reason

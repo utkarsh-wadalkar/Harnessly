@@ -72,7 +72,8 @@ def test_start_uses_only_postgres_and_no_destructive_command(tmp_path, monkeypat
 
     report = local_infra.run("start", root=ROOT, env_path=env_path, report_path=tmp_path / "status.json", command_runner=runner, verify_live=lambda *_args, **_kwargs: {"ready": True, "postgres": "authenticated"})
     assert report["status"] == "verified"
-    assert ["docker", "compose", "--profile", "control", "up", "--build", "-d", "--wait", "--wait-timeout", "900", "postgres"] in commands
+    assert ["docker", "compose", "--profile", "control", "up", "--build", "-d", "--remove-orphans", "--wait",
+            "--wait-timeout", "900", "postgres"] in commands  # stops a leftover LAYA container
     assert all("down" not in c and "prune" not in c and "rm" not in c for c in commands)
     assert all("strong-existing" not in str(c) for c in commands)
 

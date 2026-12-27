@@ -9,7 +9,7 @@ import sys
 from packages import providers
 from packages.connection import Connection
 from packages.connection.config import ConfigError, load_config, save_config
-from packages.providers import DetectionStatus, ProviderError, redact
+from packages.providers import DetectionStatus, ProviderError, redact, registry
 from packages.providers.keys import store_key
 
 STATUS_TEXT = {
@@ -40,10 +40,18 @@ def _chosen() -> dict | None:
 def _get(provider_id: str):
     try:
         return providers.get(provider_id)
-    except KeyError:
+    except registry.UnknownProviderError:
         known = ", ".join(p.id for p in providers.list_providers())
         _err(f"unknown provider: {provider_id}. Choose one of: {known}")
         return None
+
+
+def _status(detection) -> str:
+    """Status text; a missing key also names the safe reason, such as an invalid base URL."""
+    text = STATUS_TEXT[detection.status]
+    if detection.status is DetectionStatus.KEY_MISSING and detection.detail:
+        text += f": {detection.detail}"
+    return text
 
 
 def _hints(provider, detection) -> list[str]:
@@ -61,7 +69,8 @@ def cmd_list(_args) -> int:
     for p in providers.list_providers():
         d = p.detect()
         mark = "*" if chosen and chosen["provider"] == p.id else " "
-        _out(f"{mark} {p.id:<18} {p.kind:<4} {STATUS_TEXT[d.status]}")
+        _out(f"{mark} {p.id:<18} {p.kind:<4} {_status(d)}"
+             + ("" if p.enforces_max_tokens else "  (cannot limit output tokens)"))
     if chosen:
         _out(f"chosen: {chosen['provider']}" + (f" (model {chosen['model']})" if chosen["model"] else ""))
     else:
@@ -116,7 +125,8 @@ def cmd_test(args) -> int:
         code = {DetectionStatus.NOT_SIGNED_IN: "not_signed_in",
                 DetectionStatus.NOT_INSTALLED: "not_installed",
                 DetectionStatus.KEY_MISSING: "key_missing"}[d.status]
-        _err(f"{p.id}: {code}")
+        _err(f"{p.id}: {code}" + (f" ({d.detail})" if d.status is DetectionStatus.KEY_MISSING
+                                   and d.detail else ""))
         for line in _hints(p, d):
             _err(line)
         return 1
@@ -127,7 +137,7 @@ def cmd_test(args) -> int:
         if error.code in ("not_installed", "not_signed_in", "key_missing"):
             _err(f"  check: python -m scripts.provider connect {p.id}")
         return 1
-    _out(f"{p.id}: ok" + (f" (model {result.model})" if result.model else ""))
+    _out(f"{p.id}: ok" + (f" (model {result.model})" if result.model else " (model not reported)"))
     return 0
 
 
@@ -135,6 +145,8 @@ def cmd_use(args) -> int:
     p = _get(args.provider)
     if p is None:
         return 1
+    if args.model is not None and not args.model.strip():
+        args.model = None  # an empty --model means no model, not a model named ""
     if args.model is None and p.kind == "api" and p.default_model() is None:
         _err(f"{p.id} needs a model: add --model NAME")
         return 1

@@ -24,8 +24,20 @@ def test_result_records_provider_connection_type_and_model():
 def test_unknown_model_is_recorded_with_reason_not_guessed():
     unknown = model_identity(ClaudeCodeProvider(), None)
     assert unknown.identifier == "unknown" and unknown.model_unknown_reason
-    # a requested model is a stated fact; absent both we never guess a default
-    assert model_identity(OpenAIProvider(), None, "gpt-x").identifier == "gpt-x"
+    # a requested model is not proof of what ran: it is named in the reason, never recorded
+    asked = model_identity(OpenAIProvider(), None, "gpt-x")
+    assert asked.identifier == "unknown" and "requested: gpt-x" in asked.model_unknown_reason
+
+
+def test_literal_unknown_report_gets_a_reason():
+    reported = model_identity(OpenAIProvider(), "unknown")
+    assert reported.identifier == "unknown" and reported.model_unknown_reason
+
+
+def test_same_requested_cli_model_is_not_comparable():
+    # neither CLI run reported its model, so asking both for "m" proves nothing
+    a, b = (model_identity(ClaudeCodeProvider(), None, "m") for _ in range(2))
+    assert not harness_only_comparability(result("h1", a), result("h2", b)).comparable
 
 
 def test_identity_validation_requires_reason_only_when_unknown():
@@ -55,3 +67,16 @@ def test_unknown_models_refused_even_when_both_unknown():
     u = model_identity(ClaudeCodeProvider(), None)
     with pytest.raises(NotComparableError, match="model unknown"):
         compare_harnesses(result("h1", u), result("h2", u))
+
+
+def test_different_reported_revisions_refused():
+    r1, r2 = (A.model_copy(update={"revision": rev, "revision_kind": "immutable"}) for rev in ("r1", "r2"))
+    with pytest.raises(NotComparableError, match="different model revisions"):
+        compare_harnesses(result("h1", r1), result("h2", r2))
+    assert compare_harnesses(result("h1", r1), result("h2", r1))["winner"] is None
+
+
+@pytest.mark.parametrize("outcomes", [("pass", "unavailable"), ("unavailable", "fail")])
+def test_unavailable_outcome_is_not_a_loss(outcomes):
+    with pytest.raises(NotComparableError, match="no graded outcome"):
+        compare_harnesses(result("h1", A, outcomes[0]), result("h2", A, outcomes[1]))

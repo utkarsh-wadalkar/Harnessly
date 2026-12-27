@@ -1,9 +1,9 @@
 """The provider command and config loader, with fake CLIs, a fake keyring and fake providers."""
 
 import json
-import stat
 
 import pytest
+from fakecli import write_fake_cli
 
 from packages.connection.config import (ConfigError, coding_source_from_config,
                                         connection_from_config, interviewer_from_config,
@@ -39,9 +39,7 @@ def env(tmp_path, monkeypatch):
 
 
 def fake_cli(env, name, body):
-    path = env["bin"] / name
-    path.write_text("#!/bin/sh\n" + body + "\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    write_fake_cli(env["bin"], name, body)
 
 
 def run(capsys, *argv):
@@ -66,6 +64,8 @@ def test_list_shows_every_status_and_chosen(env, capsys, monkeypatch):
     assert "not installed" in rows["opencode"]
     assert "key missing" in rows["anthropic"] and "api" in rows["anthropic"]
     assert "key present" in rows["openai"]
+    assert "cannot limit output tokens" in rows["claude_code"]
+    assert "cannot limit output tokens" not in rows["openai"]
     assert "chosen: claude_code (model m1)" in out
     assert KEY not in out + err
 
@@ -127,9 +127,11 @@ def test_connect_unknown_provider(capsys):
 
 
 def test_test_command_ok(env, capsys):
-    fake_cli(env, "claude", "cat >/dev/null; echo ok")
+    # PATH holds only the fakes, so use the shell's own read: ok only if the prompt arrived
+    fake_cli(env, "claude", 'if [ "$1" = auth ]; then exit 0; fi; IFS= read -r prompt; '
+                            '[ "$prompt" = "Reply with the single word: ok" ] || exit 9; echo ok')
     code, out, _ = run(capsys, "test", "claude_code", "--model", "m")
-    assert code == 0 and "claude_code: ok" in out
+    assert code == 0 and "claude_code: ok (model not reported)" in out
 
 
 def test_test_command_failure_shows_code_only(env, capsys, monkeypatch):
@@ -235,12 +237,11 @@ def test_opencode_runs_standalone():
 
 
 def test_interview_instruction_requires_sums_of_one(scripted):
-    from packages.interview.interviewer import Interviewer
-    scripted.replies = ["Q1?", "Q2?", "x"]
-    try:
+    from packages.interview.interviewer import InterviewUnavailable, Interviewer
+    scripted.replies = ["Q1?", "Q2?", "x", "x"]  # both extraction attempts invalid
+    with pytest.raises(InterviewUnavailable) as error:
         Interviewer(connection_from_config_for("scripted")).run()
-    except Exception:
-        pass
+    assert error.value.code == "invalid_extraction"
     last = scripted.requests[-1].prompt
     assert "weights must add up to exactly 1, and so must the values in task_distribution" in last
 
@@ -268,3 +269,30 @@ def test_test_early_exit_does_not_call_complete(env, capsys, monkeypatch):
     assert run(capsys, "test", "codex") [0] == 1  # not installed
     code, _, err = run(capsys, "test", "anthropic")
     assert code == 1 and "anthropic: key_missing" in err
+
+
+def test_invalid_base_url_is_shown_instead_of_only_key_missing(capsys, monkeypatch):
+    monkeypatch.setenv("OPENAI_COMPATIBLE_BASE_URL", "http://remote.example/v1")  # http, not loopback
+    code, out, _ = run(capsys, "list")
+    row = next(line for line in out.splitlines() if "openai_compatible" in line)
+    assert code == 0 and "invalid or insecure base URL" in row
+    code, _, err = run(capsys, "test", "openai_compatible", "--model", "m")
+    assert code == 1 and "invalid or insecure base URL" in err
+
+
+def test_use_rejects_an_empty_required_model(env, capsys):
+    code, _, err = run(capsys, "use", "openai_compatible", "--model", "")
+    assert code == 1 and "needs a model" in err and not env["config"].exists()
+
+
+def test_failing_provider_factory_is_not_called_unknown(capsys):
+    def broken():
+        raise KeyError("inside the factory")
+
+    registry.register(broken, id="broken_cmd")
+    try:
+        with pytest.raises(KeyError):
+            cmd.main(["connect", "broken_cmd"])
+    finally:
+        registry.unregister("broken_cmd")
+    assert "unknown provider" not in capsys.readouterr().err

@@ -61,6 +61,23 @@ class InterviewResult:
     requests: int
 
 
+def extraction_schema() -> dict:
+    """ProfileDraft schema as the model must answer it: evidence gives a quote, never offsets.
+
+    Offsets are computed from the quote (see _extract), so the schema sent to the model must
+    not ask for start or end.
+    """
+    schema = ProfileDraft.model_json_schema()
+    evidence = schema["$defs"]["PreferenceEvidence"]
+    for name in ("start", "end"):
+        evidence["properties"].pop(name)
+    evidence["properties"]["quote"] = {
+        "type": "string", "minLength": 1,
+        "description": "Exact substring copied from the user answer named by message_id."}
+    evidence["required"] = ["message_id", "criterion", "quote"]
+    return schema
+
+
 def _json_object(raw: str):
     text = raw.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
@@ -72,10 +89,12 @@ class Interviewer:
         self.connection = connection
         self.max_requests = max_requests
         self._identity: ModelIdentity | None = None
+        self._requests = 0  # this run only; the connection may serve other runs
 
     def _ask(self, history: list[dict]) -> str:
-        if self.connection.requests >= self.max_requests:
+        if self._requests >= self.max_requests:
             raise InterviewUnavailable("request_allowance_exhausted")
+        self._requests += 1
         prompt = "\n\n".join(f"{m['role'].upper()}: {m['text']}" for m in history)
         try:
             result = self.connection.complete(prompt, max_tokens=MAX_OUTPUT_TOKENS,
@@ -85,10 +104,20 @@ class Interviewer:
         self._identity = identity_of(self.connection, result)
         return result.text
 
-    def run(self, user_answers: tuple[str, str] | None = None) -> InterviewResult:
+    def run(self, user_answers: tuple[str, str, str] | None = None) -> InterviewResult:
+        """Interview with the user's three answers (opening answer, then two replies).
+
+        Without answers, the fixed scripted interview runs on INITIAL_ANSWER and DEFAULT_ANSWERS.
+        """
+        self._requests = 0
+        self._identity = None
         ids = [uuid.UUID(int=i) for i in (1, 2, 3)]
-        answers = user_answers or DEFAULT_ANSWERS
-        first_text = INITIAL_ANSWER
+        if user_answers is None:
+            first_text, answers = INITIAL_ANSWER, DEFAULT_ANSWERS
+        else:
+            if len(user_answers) != 3:
+                raise ValueError("user_answers needs the opening answer and two replies")
+            first_text, answers = user_answers[0], tuple(user_answers[1:])
         turns = [{"role": "user", "id": str(ids[0]), "text": first_text}]
         history = [{"role": "user", "text": (
             "Conduct a short preference interview. Ask one concise follow-up about the most ambiguous "
@@ -109,7 +138,7 @@ class Interviewer:
             "start or end. The values in weights must add up to exactly 1, and so must the values in "
             "task_distribution. Every constraint must have user_confirmed set to false. Reply with only the JSON "
             "object: no markdown, no prose, no code fence.")
-        material = json.dumps({"ProfileDraft_JSON_Schema": ProfileDraft.model_json_schema(),
+        material = json.dumps({"ProfileDraft_JSON_Schema": extraction_schema(),
                                "transcript": turns}, ensure_ascii=False, sort_keys=True)
         base = answers[1] + "\n\n" + instruction + "\nExtraction materials:\n" + material
         texts = {str(ids[0]): first_text, str(ids[1]): answers[0], str(ids[2]): answers[1]}
@@ -128,7 +157,7 @@ class Interviewer:
         if profile is None:
             raise InterviewUnavailable("invalid_extraction")
         assert self._identity is not None
-        return InterviewResult(profile, turns, self._identity, self.connection.requests)
+        return InterviewResult(profile, turns, self._identity, self._requests)
 
     @staticmethod
     def _extract(raw: str, texts: dict[str, str]) -> ProfileDraft:

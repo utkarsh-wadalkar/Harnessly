@@ -10,6 +10,8 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Callable, ClassVar, Mapping
@@ -31,17 +33,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def default_transport(method, url, headers, body, timeout, max_bytes):
+def _read_capped(response, deadline: float, max_bytes: int) -> bytes:
+    """Read up to max_bytes + 1 in chunks, failing once the request deadline has passed."""
+    read = getattr(response, "read1", None) or response.read
+    chunks, size = [], 0
+    while size <= max_bytes:
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        data = read(65536)
+        if not data:
+            break
+        chunks.append(data)
+        size += len(data)
+    return b"".join(chunks)
+
+
+def _exchange(method, url, headers, body, timeout, max_bytes, deadline):
     opener = urllib.request.build_opener(_NoRedirect)
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with opener.open(request, timeout=timeout) as response:
-            return response.status, response.read(max_bytes + 1)
+            return response.status, _read_capped(response, deadline, max_bytes)
     except urllib.error.HTTPError as exc:
         if 300 <= exc.code < 400:
             return exc.code, b""
         try:
-            data = exc.read(max_bytes + 1)
+            data = _read_capped(exc, deadline, max_bytes)
+        except TimeoutError:
+            raise ProviderError("timeout", "request timed out") from None
         except Exception:
             data = b""
         return exc.code, data
@@ -49,6 +68,32 @@ def default_transport(method, url, headers, body, timeout, max_bytes):
         raise ProviderError("timeout", "request timed out") from None
     except (urllib.error.URLError, OSError):
         raise ProviderError("provider_error", "transport unavailable") from None
+
+
+def default_transport(method, url, headers, body, timeout, max_bytes):
+    """POST with one deadline for the whole request.
+
+    A socket timeout alone bounds each read, so a server that sends a byte before every
+    timeout could hold the caller far past `timeout`. The exchange runs in a worker thread;
+    the caller stops waiting at the deadline, and the worker stops at its next read.
+    """
+    deadline = time.monotonic() + timeout
+    box: dict = {}
+
+    def work():
+        try:
+            box["value"] = _exchange(method, url, headers, body, timeout, max_bytes, deadline)
+        except BaseException as exc:  # handed to the caller below
+            box["error"] = exc
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise ProviderError("timeout", "request timed out")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 
 def is_loopback(host: str | None) -> bool:
@@ -87,10 +132,14 @@ class ApiProvider(Provider):
         return resolve_key(self._key_env, self._environ)
 
     def _check_url(self, url: str) -> None:
-        parts = urlsplit(url)
-        if parts.scheme == "https" and parts.hostname:
+        try:
+            parts = urlsplit(url)
+            host = parts.hostname
+        except ValueError:  # for example an unmatched "[" in an IPv6 address
+            raise ProviderError("insecure_url", "base URL is not a valid URL") from None
+        if parts.scheme == "https" and host:
             return
-        if parts.scheme == "http" and is_loopback(parts.hostname):
+        if parts.scheme == "http" and is_loopback(host):
             return
         raise ProviderError("insecure_url", "HTTPS required (http allowed only for loopback)")
 
@@ -119,12 +168,12 @@ class ApiProvider(Provider):
                          f"set environment variable {self._key_env} (or store it in the OS keyring)")
 
     def complete(self, request: CompletionRequest) -> CompletionResult:
+        url = self.endpoint()
+        self._check_url(url)  # first: a bad URL is the problem to report, not a missing key
         key = self._key()
         secrets = (key.get_secret_value(),) if key else ()
         if key is None and self.key_required():
             raise ProviderError("key_missing", f"set {self._key_env}")
-        url = self.endpoint()
-        self._check_url(url)
         headers, payload = self.build_request(request, key)
         body = json.dumps(payload).encode("utf-8")
         try:
@@ -145,10 +194,10 @@ class ApiProvider(Provider):
             text, model = self.parse(json.loads(raw.decode("utf-8")))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError("bad_response", "malformed provider response", secrets) from None
-        if not isinstance(text, str):
+        if not isinstance(text, str) or not (model is None or isinstance(model, str)):
             raise ProviderError("bad_response", "malformed provider response", secrets)
-        return CompletionResult(text=redact(text, secrets), provider_id=self.id,
-                                model=model or request.model)
+        # Only the model the response reports; the requested name is not proof of what ran.
+        return CompletionResult(text=redact(text, secrets), provider_id=self.id, model=model or None)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(id={self.id!r})"
@@ -221,7 +270,10 @@ class OpenAICompatibleProvider(OpenAIProvider):
         return (self._base_url or env.get(self.base_url_env) or self.default_base_url).rstrip("/")
 
     def key_required(self) -> bool:
-        return not is_loopback(urlsplit(self.base_url()).hostname)
+        try:
+            return not is_loopback(urlsplit(self.base_url()).hostname)
+        except ValueError:
+            return True
 
     def default_model(self) -> str | None:
         return None
@@ -229,4 +281,7 @@ class OpenAICompatibleProvider(OpenAIProvider):
     def build_request(self, request, key):
         if not request.model:
             raise ProviderError("invalid_config", "model is required for openai_compatible")
-        return super().build_request(request, key)
+        headers, payload = super().build_request(request, key)
+        # Compatible servers (Ollama, vLLM, llama.cpp) honour max_tokens; not all know the newer name.
+        payload["max_tokens"] = payload.pop("max_completion_tokens")
+        return headers, payload

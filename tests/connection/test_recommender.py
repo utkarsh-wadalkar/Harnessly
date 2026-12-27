@@ -32,6 +32,9 @@ def test_valid_decision_records_deciding_model(make_connection):
     ({**GOOD, "probabilities": {**GOOD["probabilities"], "candidate_a": True}}, "malformed_probabilities"),
     ({**GOOD, "confidence": "high"}, "malformed_decision"),
     ({**GOOD, "confidence": 1.5}, "malformed_decision"),
+    ({**GOOD, "confidence": 10 ** 400}, "malformed_decision"),  # float() of it overflows
+    ({**GOOD, "probabilities": {**GOOD["probabilities"], "candidate_a": -10 ** 400}},
+     "malformed_probabilities"),
 ])
 def test_invalid_decisions_rejected(make_connection, reply, code):
     with pytest.raises(DecisionUnavailable) as error:

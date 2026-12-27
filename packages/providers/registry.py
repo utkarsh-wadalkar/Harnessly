@@ -13,6 +13,10 @@ class DuplicateProviderError(ValueError):
     pass
 
 
+class UnknownProviderError(KeyError):
+    """No provider is registered under this id (a failing factory is a different error)."""
+
+
 def register(factory: Callable[[], Provider] | None = None, *, id: str | None = None):
     """Register a Provider class or zero-arg factory. Usable as a decorator."""
     def apply(f):
@@ -31,10 +35,10 @@ def unregister(id: str) -> None:
 
 
 def get(id: str) -> Provider:
-    try:
-        return _FACTORIES[id]()
-    except KeyError:
-        raise KeyError(f"unknown provider: {id}") from None
+    factory = _FACTORIES.get(id)
+    if factory is None:
+        raise UnknownProviderError(f"unknown provider: {id}")
+    return factory()
 
 
 def list_providers() -> list[Provider]:

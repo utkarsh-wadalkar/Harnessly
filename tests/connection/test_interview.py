@@ -47,23 +47,26 @@ def test_unreported_model_is_unknown_with_reason(make_connection):
     assert model.identifier == "unknown" and model.model_unknown_reason
 
 
-@pytest.mark.parametrize("raw", [
-    "not json",
-    "[]",
-    extraction(weights={"reliability": 0.9}),  # not summing to one
-    extraction(evidence=[]),
-    extraction(evidence=[{"message_id": ID1, "start": 2, "end": 7, "criterion": "reliability",
-                          "quote": "fabricated"}]),
-    extraction(constraints=[{"key": "local_inference", "value": True, "origin": "inferred",
-                             "user_confirmed": True}]),
-    extraction(weights={"reliability": 0.5, "speed": 0.5}),  # positive weight without evidence
+@pytest.mark.parametrize("raw,rule", [
+    ("not json", "not_json"),
+    ("[]", "schema_invalid"),
+    (extraction(weights={"reliability": 0.9}), "weights_sum"),  # not summing to one
+    (extraction(evidence=[]), "criterion_without_evidence"),
+    (extraction(evidence=[{"message_id": ID1, "start": 2, "end": 7, "criterion": "reliability",
+                           "quote": "fabricated"}]), "evidence_quote_not_found"),
+    (extraction(constraints=[{"key": "local_inference", "value": True, "origin": "inferred",
+                              "user_confirmed": True}]), "constraint_confirmed"),
+    # every original criterion keeps its evidence; only the new speed weight has none
+    (extraction(weights={"reliability": 0.4, "privacy": 0.3, "control": 0.2, "speed": 0.1}),
+     "criterion_without_evidence"),
 ], ids=["text", "array", "weights", "no-evidence", "fabricated-quote", "confirmed", "uncovered"])
-def test_invalid_extraction_is_safe_error(make_connection, raw):
+def test_invalid_extraction_is_safe_error(make_connection, raw, rule):
     conn, provider = make_connection(["Q1?", "Q2?", raw, raw])
     with pytest.raises(InterviewUnavailable) as error:
         Interviewer(conn).run()
     assert error.value.code == "invalid_extraction" and len(provider.requests) == 4
     assert str(error.value) == "invalid_extraction"
+    assert f"rejected by rule {rule}:" in provider.requests[3].prompt
 
 
 def test_provider_error_becomes_safe_code(make_connection):
@@ -164,3 +167,51 @@ def test_allowance_three_blocks_retry(make_connection):
     with pytest.raises(InterviewUnavailable) as error:
         Interviewer(conn, max_requests=3).run()
     assert error.value.code == "request_allowance_exhausted" and len(provider.requests) == 3
+
+
+def test_two_interviews_on_one_connection_each_get_the_full_allowance(make_connection):
+    conn, provider = make_connection(["Q1?", "Q2?", extraction()] * 2)
+    first, second = Interviewer(conn).run(), Interviewer(conn).run()
+    assert first.requests == second.requests == 3 and len(provider.requests) == 6
+    again = Interviewer(conn)
+    provider.replies = ["Q1?", "Q2?", extraction()] * 2
+    assert again.run().requests == again.run().requests == 3  # same interviewer, new run
+
+
+def test_caller_answers_replace_the_scripted_opening(make_connection):
+    opening = "Speed matters most to me; I keep everything local."
+    doc = {"weights": {"speed": 0.6, "privacy": 0.4}, "constraints": [], "task_distribution": {},
+           "languages": [], "evidence": [
+               {"message_id": ID1, "criterion": "speed", "quote": "Speed matters"},
+               {"message_id": ID1, "criterion": "privacy", "quote": "everything local"}]}
+    conn, provider = make_connection(["Q1?", "Q2?", json.dumps(doc)])
+    result = Interviewer(conn).run((opening, "a2", "a3"))
+    assert result.turns[0]["text"] == opening
+    assert all(I1 not in r.prompt for r in provider.requests)
+    assert {e.criterion.value for e in result.profile.evidence} == {"speed", "privacy"}
+
+
+def test_quote_from_the_scripted_opening_is_not_user_evidence(make_connection):
+    # The evidence quotes I1 as message 1 and I3 as message 3. Message 3 is I3 here, so only the
+    # message 1 quotes can fail: they must, because this user's opening was not I1.
+    raw = extraction()
+    conn, _ = make_connection(["Q1?", "Q2?", raw, raw])
+    with pytest.raises(InterviewUnavailable) as error:
+        Interviewer(conn).run(("I only care about cost.", I3, I3))
+    assert error.value.code == "invalid_extraction"
+
+
+def test_user_answers_need_three_items(make_connection):
+    conn, _ = make_connection([])
+    with pytest.raises(ValueError):
+        Interviewer(conn).run(("only", "two"))
+
+
+def test_extraction_schema_asks_for_quote_not_offsets(make_connection):
+    conn, provider = make_connection(["Q1?", "Q2?", extraction()])
+    Interviewer(conn).run()
+    prompt = provider.requests[2].prompt
+    material = json.loads(prompt.split("Extraction materials:\n", 1)[1])
+    evidence = material["ProfileDraft_JSON_Schema"]["$defs"]["PreferenceEvidence"]
+    assert evidence["required"] == ["message_id", "criterion", "quote"]
+    assert "start" not in evidence["properties"] and "end" not in evidence["properties"]

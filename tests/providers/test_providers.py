@@ -5,11 +5,13 @@ import json
 import logging
 import os
 import pathlib
-import stat
+import shlex
+import time
 import sys
 import types
 
 import pytest
+from fakecli import write_fake_cli
 
 import packages.providers as providers
 from packages.providers import (AnthropicProvider, ClaudeCodeProvider, CodexProvider,
@@ -23,10 +25,7 @@ REQ = CompletionRequest(prompt="hello", model="m", timeout=5)
 
 
 def fake_cli(tmp_path, name, body):
-    path = tmp_path / name
-    path.write_text("#!/bin/sh\n" + body + "\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
+    return write_fake_cli(tmp_path, name, body)
 
 
 @pytest.fixture
@@ -52,6 +51,14 @@ def guarded(tmp_path, monkeypatch):
                         lambda self, *a, **k: (_ for _ in ()).throw(AssertionError("read_text"))
                         if "auth.json" in str(self) else real_read(self, *a, **k))
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_os_keyring(monkeypatch):
+    """An empty OS keyring, so a key saved on this machine never changes a missing-key test."""
+    empty = types.SimpleNamespace(get_password=lambda service, name: None,
+                                  set_password=lambda service, name, value: None)
+    monkeypatch.setitem(sys.modules, "keyring", empty)
 
 
 # ---- CLI -----------------------------------------------------------------
@@ -367,7 +374,7 @@ def test_registry():
 
 
 # ---- end-to-end leak / credential-file guard ---------------------------------
-def test_no_credential_files_read_and_no_leaks(guarded, tmp_path, caplog, capsys):
+def test_no_credential_files_read_and_no_leaks(guarded, tmp_path, caplog, capsys, monkeypatch):
     caplog.set_level(logging.DEBUG)
     bin_ = tmp_path / "bin"
     bin_.mkdir()
@@ -389,8 +396,10 @@ def test_no_credential_files_read_and_no_leaks(guarded, tmp_path, caplog, capsys
                 p.complete(REQ)
             except ProviderError as e:
                 seen += [str(e), repr(e)]
+    monkeypatch.setenv("PATH", str(bin_))  # detect_all must find only the fakes, never host CLIs
     seen.append(repr(providers.detect_all()))
-    blob = "\n".join(seen) + caplog.text + capsys.readouterr().out + capsys.readouterr().err
+    captured = capsys.readouterr()
+    blob = "\n".join(seen) + caplog.text + captured.out + captured.err
     assert KEY not in blob and MARKER not in blob
 
 
@@ -405,7 +414,8 @@ def test_openai_sends_max_completion_tokens_not_max_tokens():
 
 def _recording_cli(tmp_path, name):
     log = tmp_path / "log"
-    fake_cli(tmp_path, name, f'cat >/dev/null; {{ echo "ARGV:$*"; echo "PWD:$PWD"; env; }} > {log}; echo ok')
+    target = shlex.quote(log.as_posix())
+    fake_cli(tmp_path, name, f'cat >/dev/null; {{ echo "ARGV:$*"; echo "PWD:$PWD"; env; }} > {target}; echo ok')
     return log
 
 
@@ -448,3 +458,112 @@ def test_opencode_tools_denied_through_env_and_recorded_argv(tmp_path):
     assert config["tools"]["bash"] is False and config["tools"]["edit"] is False
     assert config["permission"]["bash"] == "deny" and config["permission"]["edit"] == "deny"
     assert "ARGV:run --standalone --model m" in seen
+
+
+def test_recording_cli_works_when_the_path_has_spaces(tmp_path):
+    spaced = tmp_path / "with space"
+    spaced.mkdir()
+    log = _recording_cli(spaced, "claude")
+    assert ClaudeCodeProvider(search_path=str(spaced)).complete(REQ).text == "ok"
+    assert "ARGV:-p" in log.read_text()
+
+
+# ---- review fixes ------------------------------------------------------------
+def test_cli_result_does_not_claim_the_requested_model(tmp_path):
+    fake_cli(tmp_path, "claude", "cat >/dev/null; echo ok")
+    result = ClaudeCodeProvider(search_path=str(tmp_path)).complete(REQ)  # REQ asks for model "m"
+    assert result.text == "ok" and result.model is None
+
+
+def test_api_result_does_not_claim_the_requested_model():
+    body = {"choices": [{"message": {"content": "hi"}}]}  # no "model" in the response
+    assert OpenAIProvider(transport=make_transport(body=body), environ=ENV).complete(REQ).model is None
+
+
+def test_non_string_model_in_response_is_bad_response():
+    p = OpenAIProvider(transport=make_transport(body={**OAI_OK, "model": 5}), environ=ENV)
+    with pytest.raises(ProviderError) as e:
+        p.complete(REQ)
+    assert e.value.code == "bad_response"
+
+
+def test_openai_compatible_sends_max_tokens():
+    calls = []
+    OpenAICompatibleProvider(transport=make_transport(body=OAI_OK, calls=calls), environ=ENV,
+                             base_url="http://localhost:1/v1").complete(
+        CompletionRequest(prompt="x", model="m", max_tokens=77))
+    payload = calls[0][3]
+    assert payload["max_tokens"] == 77 and "max_completion_tokens" not in payload
+
+
+def test_malformed_base_url_is_a_safe_error_not_a_crash():
+    p = OpenAICompatibleProvider(environ={"OPENAI_COMPATIBLE_BASE_URL": "http://[::1/v1"},
+                                 transport=make_transport(body=OAI_OK))
+    d = p.detect()
+    assert d.status is DetectionStatus.KEY_MISSING and "base URL" in d.detail
+    with pytest.raises(ProviderError) as e:
+        p.complete(REQ)
+    assert e.value.code == "insecure_url"
+
+
+def test_cli_providers_say_they_cannot_limit_output_tokens():
+    assert not any(c.enforces_max_tokens for c in (ClaudeCodeProvider, CodexProvider, OpenCodeProvider))
+    assert all(c.enforces_max_tokens for c in (AnthropicProvider, OpenAIProvider, OpenAICompatibleProvider))
+
+
+def test_cli_timeout_kills_descendants_holding_stdout(tmp_path):
+    # Both sleeps inherit stdout; killing only the direct child would leave the pipe open.
+    fake_cli(tmp_path, "claude", "cat >/dev/null; sleep 30 & sleep 30")
+    start = time.monotonic()
+    with pytest.raises(ProviderError) as e:
+        ClaudeCodeProvider(search_path=str(tmp_path), timeout=1).complete(REQ)
+    assert e.value.code == "timeout" and time.monotonic() - start < 10
+
+
+def test_default_transport_enforces_one_deadline_for_slow_responses():
+    import http.server
+    import threading
+    from packages.providers.api import default_transport
+
+    class Drip(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # one byte every 0.2 s: each read beats the socket timeout
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(ProviderError) as e:
+            default_transport("POST", f"http://127.0.0.1:{srv.server_port}/", {}, b"{}", 1.0, 10_000)
+        elapsed = time.monotonic() - start
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert e.value.code == "timeout" and elapsed < 3
+
+
+def test_failing_factory_is_not_reported_as_unknown():
+    def broken():
+        raise KeyError("inside the factory")
+
+    registry.register(broken, id="broken_x")
+    try:
+        with pytest.raises(KeyError) as e:
+            providers.get("broken_x")
+        assert not isinstance(e.value, registry.UnknownProviderError)
+    finally:
+        registry.unregister("broken_x")
+    with pytest.raises(registry.UnknownProviderError):
+        providers.get("missing_x")

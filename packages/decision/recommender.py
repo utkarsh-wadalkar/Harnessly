@@ -50,10 +50,10 @@ def _parse(raw: str) -> dict:
 def _number(value) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DecisionUnavailable("malformed_decision")
-    value = float(value)
-    if not math.isfinite(value) or not 0 <= value <= 1:
+    # Range check first: float() of a huge JSON integer raises OverflowError.
+    if (isinstance(value, float) and not math.isfinite(value)) or not 0 <= value <= 1:
         raise DecisionUnavailable("malformed_decision")
-    return value
+    return float(value)
 
 
 class Recommender:

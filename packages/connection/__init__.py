@@ -15,7 +15,6 @@ class Connection:
 
     provider: Provider
     model: str | None = None
-    requests: int = 0
 
     @classmethod
     def from_provider_id(cls, provider_id: str, model: str | None = None) -> "Connection":
@@ -27,20 +26,24 @@ class Connection:
 
     def complete(self, prompt: str, system: str | None = None, max_tokens: int = 1024,
                  timeout: float = 120.0) -> CompletionResult:
-        self.requests += 1
         return self.provider.complete(CompletionRequest(
             prompt=prompt, system=system, model=self.model, max_tokens=max_tokens, timeout=timeout))
 
 
 def model_identity(provider: Provider, reported_model: str | None,
                    requested_model: str | None = None) -> ModelIdentity:
-    """Model as reported by the provider, else as requested, else "unknown" with a reason."""
-    model = reported_model or requested_model
-    reason = None
-    if not model:
+    """Model as the provider reported it, else "unknown" with a reason.
+
+    The requested model is never substituted: a CLI or API may run another model than the
+    one asked for, and only a reported identifier can make two results comparable.
+    """
+    model, reason = reported_model, None
+    if not model or model == "unknown":
         model = "unknown"
         reason = ("cli did not report a model" if provider.kind == "cli"
                   else "api response did not report a model")
+        if requested_model:
+            reason += f" (requested: {requested_model})"
     return ModelIdentity(identifier=model, provider=provider.id, connection_type=provider.kind,
                          provider_endpoint_id=provider.id, revision=None,
                          revision_kind="unknown", license=None, model_unknown_reason=reason)

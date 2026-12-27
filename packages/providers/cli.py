@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
 from typing import ClassVar, Mapping, Sequence
@@ -45,18 +47,45 @@ class _Capped:
         self.timed_out = timed_out
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the CLI and everything it started.
+
+    Killing only the direct child can leave a descendant holding stdout open. On Windows
+    the direct child of an npm-installed CLI is cmd.exe running a .cmd shim, not the CLI.
+    """
+    if sys.platform == "win32":
+        taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+        try:
+            subprocess.run([taskkill, "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the child leads its own session
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def run_capped(argv: Sequence[str], timeout: float, max_bytes: int,
                env: Mapping[str, str], input: bytes | None = None) -> _Capped:
     """Run argv (no shell), neutral cwd, stdout capped, stderr discarded.
 
     stdin is DEVNULL unless input is given; then it is fed from a thread so a
-    child that never reads cannot deadlock us.
+    child that never reads cannot deadlock us. On timeout or overflow the whole
+    process tree is killed.
     """
-    with tempfile.TemporaryDirectory(prefix="harnessly-cwd-") as cwd:
+    group = {} if sys.platform == "win32" else {"start_new_session": True}
+    with tempfile.TemporaryDirectory(prefix="harnessly-cwd-", ignore_cleanup_errors=True) as cwd:
         proc = subprocess.Popen(list(argv),
                                 stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
                                 stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, cwd=cwd, env=dict(env), shell=False)
+                                stderr=subprocess.DEVNULL, cwd=cwd, env=dict(env), shell=False,
+                                **group)
 
         def feed() -> None:
             assert proc.stdin is not None
@@ -77,17 +106,22 @@ def run_capped(argv: Sequence[str], timeout: float, max_bytes: int,
         state = {"size": 0, "truncated": False}
 
         def pump() -> None:
+            # The reader alone closes stdout: closing it from the caller would wait on the
+            # reader's lock while a read blocks, which is the hang this avoids.
             assert proc.stdout is not None
-            while True:
-                data = proc.stdout.read(65536)
-                if not data:
-                    return
-                if state["size"] + len(data) > max_bytes:
-                    state["truncated"] = True
-                    proc.kill()
-                    return
-                chunks.append(data)
-                state["size"] += len(data)
+            try:
+                while True:
+                    data = proc.stdout.read(65536)
+                    if not data:
+                        return
+                    if state["size"] + len(data) > max_bytes:
+                        state["truncated"] = True
+                        _kill_tree(proc)
+                        return
+                    chunks.append(data)
+                    state["size"] += len(data)
+            finally:
+                proc.stdout.close()
 
         reader = threading.Thread(target=pump, daemon=True)
         reader.start()
@@ -96,16 +130,20 @@ def run_capped(argv: Sequence[str], timeout: float, max_bytes: int,
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            proc.kill()
+            _kill_tree(proc)
+        except BaseException:  # for example KeyboardInterrupt: never leave the CLI running
+            _kill_tree(proc)
+            raise
         proc.wait()
         reader.join(5)
-        if proc.stdout:
-            proc.stdout.close()
         return _Capped(proc.returncode, b"".join(chunks), state["truncated"], timed_out)
 
 
 class CliProvider(Provider):
     kind: ClassVar[str] = "cli"
+    # None of the supported CLIs has an output token limit (checked: claude 2.1.348,
+    # codex-cli 0.180.0, opencode 2.5.1 help text), so max_tokens is not enforced.
+    enforces_max_tokens: ClassVar[bool] = False
     executable: ClassVar[str]
     status_args: ClassVar[tuple[str, ...]]
     login_args: ClassVar[tuple[str, ...]]
@@ -192,7 +230,8 @@ class CliProvider(Provider):
         text = result.stdout.decode("utf-8", errors="replace").strip()
         if not text:
             raise ProviderError("bad_response", "empty output")
-        return CompletionResult(text=redact(text, self._known_secrets()), provider_id=self.id, model=request.model)
+        # The CLIs' text output does not name the model that ran, so none is reported.
+        return CompletionResult(text=redact(text, self._known_secrets()), provider_id=self.id, model=None)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(id={self.id!r})"

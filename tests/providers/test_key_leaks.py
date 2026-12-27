@@ -1,9 +1,9 @@
 """No API key or CLI token may reach logs, errors, repr() or results (fakes only)."""
 
 import logging
-import stat
 
 import pytest
+from fakecli import write_fake_cli
 
 from packages.providers import (AnthropicProvider, ClaudeCodeProvider, CodexProvider,
                                 CompletionRequest, OpenAICompatibleProvider, OpenAIProvider,
@@ -16,9 +16,7 @@ REQ = CompletionRequest(prompt="hello", model="m", timeout=10)
 
 
 def fake_cli(tmp_path, name, body):
-    path = tmp_path / name
-    path.write_text("#!/bin/sh\n" + body + "\n")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    write_fake_cli(tmp_path, name, body)
 
 
 def assert_clean(*things):
@@ -62,7 +60,7 @@ def test_cli_detect_does_not_leak(tmp_path, caplog, cls, exe):
 
 
 def test_cli_secret_in_prompt_is_not_in_repr_of_request_or_provider(tmp_path):
-    req = CompletionRequest(prompt="hi", model="m")
+    req = CompletionRequest(prompt=f"hi {FAKE_KEY}", model="m")
     p = ClaudeCodeProvider(search_path=str(tmp_path), env=CLI_ENV)
     assert_clean(repr(p), repr(req))
 

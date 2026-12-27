@@ -23,7 +23,9 @@ from apps.worker.preflight import GIB, collect_host_probe
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPORT = Path(".local/infrastructure-status.json")
 COMPOSE_PREFIX = ("compose", "--profile", "control")
-START_SUFFIX = ("up", "--build", "-d", "--wait", "--wait-timeout", "900", "postgres")
+# --remove-orphans stops containers of services no longer in compose.yaml (such as the old
+# LAYA model server) after an upgrade; named volumes, including PostgreSQL data, are kept.
+START_SUFFIX = ("up", "--build", "-d", "--remove-orphans", "--wait", "--wait-timeout", "900", "postgres")
 REQUIRED_CPUS = 2
 REQUIRED_MEMORY_GIB = 2  # Service cap (1 GiB) and a 1 GiB host reserve.
 SAFE_OUTPUT_BYTES = 4096
@@ -259,7 +261,8 @@ def run(action: str, *, root: Path = ROOT, env_path: Path | None = None, report_
         if not host["ready"]:
             raise InfraError("host_not_ready")
         if action == "start":
-            command = [docker, *COMPOSE_PREFIX, "up", "--build", "-d", "--wait", "--wait-timeout", str(wait_timeout), "postgres"]
+            command = [docker, *COMPOSE_PREFIX, "up", "--build", "-d", "--remove-orphans", "--wait",
+                       "--wait-timeout", str(wait_timeout), "postgres"]
             # Explicit environment prevents ambient credentials from overriding ignored .env.
             _command(command_runner, command, wait_timeout + 120, root, compose_env)
         services = verify_live(config, docker, root, command_runner, compose_env)

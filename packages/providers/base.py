@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import ClassVar, Literal
 
@@ -44,8 +44,9 @@ class Detection:
 
 @dataclass(frozen=True)
 class CompletionRequest:
-    prompt: str
-    system: str | None = None
+    # Prompt text may quote secrets or personal answers; keep it out of repr() and logs.
+    prompt: str = field(repr=False)
+    system: str | None = field(default=None, repr=False)
     model: str | None = None
     max_tokens: int = 1024
     timeout: float = 120.0
@@ -62,6 +63,8 @@ class Provider(ABC):
     id: ClassVar[str]
     display_name: ClassVar[str]
     kind: ClassVar[Literal["cli", "api"]]
+    # Whether CompletionRequest.max_tokens actually limits the output.
+    enforces_max_tokens: ClassVar[bool] = True
 
     @abstractmethod
     def detect(self) -> Detection:

@@ -40,6 +40,8 @@ def harness_only_comparability(a: BenchmarkResult, b: BenchmarkResult) -> Compar
         return Comparability(False, f"different providers: {a.model.provider} vs {b.model.provider}")
     if a.model.identifier != b.model.identifier:
         return Comparability(False, f"different models: {a.model.identifier} vs {b.model.identifier}")
+    if a.model.revision and b.model.revision and a.model.revision != b.model.revision:
+        return Comparability(False, f"different model revisions: {a.model.revision} vs {b.model.revision}")
     return Comparability(True)
 
 
@@ -50,6 +52,9 @@ def compare_harnesses(a: BenchmarkResult, b: BenchmarkResult) -> dict:
         raise NotComparableError(verdict.reason or "not comparable")
     if a.task_id != b.task_id:
         raise NotComparableError("different tasks")
+    for r in (a, b):
+        if r.outcome == "unavailable":  # no graded result: neither a loss nor a win
+            raise NotComparableError(f"no graded outcome for harness {r.harness_id}")
     rank = {"pass": 1}
     wa, wb = rank.get(a.outcome, 0), rank.get(b.outcome, 0)
     winner = a.harness_id if wa > wb else b.harness_id if wb > wa else None
