@@ -115,7 +115,7 @@ def test_windows_collection_uses_bounded_shell_free_commands_and_decodes_wsl_utf
 def test_discovers_observed_per_user_docker_cli_path():
     import subprocess
 
-    expected = "C:/Users/ASUS/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe"
+    expected = "C:/Users/example/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe"
     calls = []
 
     def runner(args, **kwargs):
@@ -131,7 +131,7 @@ def test_discovers_observed_per_user_docker_cli_path():
         command_runner=runner,
         which=lambda name: None,
         file_exists=lambda value: value.replace("\\", "/") == expected,
-        environ={"LOCALAPPDATA": "C:/Users/ASUS/AppData/Local"},
+        environ={"LOCALAPPDATA": "C:/Users/example/AppData/Local"},
     )
     assert calls[0][0].replace("\\", "/") == expected
     assert probe["docker_cli"]["path_present"] is True
